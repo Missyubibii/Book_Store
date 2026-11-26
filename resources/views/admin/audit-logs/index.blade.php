@@ -181,9 +181,15 @@
                     <tbody>
                         @foreach ($auditLogs as $audit)
                             @php
+                                $catalogSubjectTitle = $audit->new_values['title']
+                                    ?? $audit->old_values['title']
+                                    ?? $audit->new_values['name']
+                                    ?? $audit->old_values['name']
+                                    ?? null;
                                 $subjectSummary = match (true) {
                                     $audit->targetUser !== null => $audit->targetUser->name,
                                     $audit->branch !== null => $audit->branch->name . ' (' . $audit->branch->code . ')',
+                                    is_string($catalogSubjectTitle) && trim($catalogSubjectTitle) !== '' => $catalogSubjectTitle . ' (' . class_basename((string) $audit->subject_type) . ' #' . $audit->subject_id . ')',
                                     default => class_basename((string) $audit->subject_type) . ' #' . $audit->subject_id,
                                 };
                             @endphp
@@ -191,6 +197,9 @@
                                 <td data-label="Sự kiện">
                                     <div class="bs-ad-audit-event-cell">
                                         <strong class="bs-ad-audit-event-name">{{ $audit->action->label() }}</strong>
+                                        @if ($audit->reason)
+                                            <span class="bs-ad-muted-meta">{{ $audit->reason }}</span>
+                                        @endif
                                         <span class="bs-ad-audit-event-meta">
                                             <span class="bs-ad-code">#{{ $audit->id }}</span>
                                             <span class="bs-ad-pill bs-ad-pill-neutral">{{ $audit->action->value }}</span>

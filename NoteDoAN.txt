@@ -43,4 +43,5 @@ M10. Kiểm soát quản trị			Phê duyệt, xác nhận thay đổi, audit, U
 M11. Báo cáo và marketing			Doanh thu, lợi nhuận, so sánh nguồn cung, mã giảm giá, bộ sưu tập, đánh giá
 M12. Gợi ý sách					Xu hướng, sách tương tự, lịch sử tương tác, hồ sơ sở thích
 
-lệnh tạo tk supper admin: "php artisan bookstore:bootstrap-super-admin"
+lệnh tạo tk supper admin: "php artisan bookstore:dev"
+lệnh tạo mã xác ninh (sửa tk admin nội bộ): php -r "file_put_contents('storage/framework/super_admin_recovery.token', bin2hex(random_bytes(16))); echo file_get_contents('storage/framework/super_admin_recovery.token') . PHP_EOL;"

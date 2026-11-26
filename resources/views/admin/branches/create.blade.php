@@ -49,10 +49,33 @@
 
             <div class="bs-ad-form-grid">
                 <x-admin.form-field
-                    label="Mã chi nhánh"
-                    for="branch-code"
+                    label="Tỉnh / Thành phố (Tự động sinh mã kho)"
+                    for="branch-province-code"
                     :required="true"
-                    help="3–32 ký tự chữ in hoa (A–Z), số (0–9), gạch ngang (-) hoặc gạch dưới (_). Cấm dùng mã CENTRAL_WH."
+                    help="Hệ thống tự động sinh mã tuần tự theo tỉnh/thành (vd: NA-0001, HN-0001, HCM-0001, DN-0001) khi để trống ô Mã chi nhánh."
+                    :error="$errors->first('province_code')"
+                >
+                    <select
+                        id="branch-province-code"
+                        name="province_code"
+                        class="bs-ad-select @error('province_code') bs-ad-input-error @enderror"
+                    >
+                        <option value="">-- Chọn Tỉnh / Thành phố --</option>
+                        @foreach (($provinceOptions ?? config('vietnam_provinces', [])) as $pCode => $pName)
+                            <option
+                                value="{{ $pCode }}"
+                                @selected(old('province_code') === $pCode)
+                            >
+                                {{ $pName }} ({{ $pCode }})
+                            </option>
+                        @endforeach
+                    </select>
+                </x-admin.form-field>
+
+                <x-admin.form-field
+                    label="Mã chi nhánh (Tùy chọn — bỏ trống để tự sinh)"
+                    for="branch-code"
+                    help="Để trống để hệ thống tự sinh theo Tỉnh/Thành phố. Nếu nhập thủ công: 3–32 ký tự in hoa, số, (-) hoặc (_)."
                     :error="$errors->first('code')"
                 >
                     <input
@@ -60,11 +83,10 @@
                         type="text"
                         name="code"
                         value="{{ old('code') }}"
-                        required
                         maxlength="32"
                         autocomplete="off"
                         spellcheck="false"
-                        placeholder="Ví dụ: HN_CAU_GIAY"
+                        placeholder="Để trống để tự động sinh (vd: NA-0001)"
                         data-branch-code-input
                         class="bs-ad-input @error('code') bs-ad-input-error @enderror"
                     >

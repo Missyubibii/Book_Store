@@ -77,6 +77,7 @@ class BranchController extends Controller
         return view('admin.branches.create', [
             'statusOptions' => BranchStatus::cases(),
             'centralWarehouse' => $this->branchAdmin->getCentralWarehouse(),
+            'provinceOptions' => (array) config('vietnam_provinces', []),
         ]);
     }
 

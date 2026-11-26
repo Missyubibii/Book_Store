@@ -65,6 +65,16 @@ class AuditLogQueryService
 
         foreach ($items as $item) {
             /** @var AuditLog $item */
+            $subjectTitle = $item->new_values['title']
+                ?? $item->old_values['title']
+                ?? $item->new_values['name']
+                ?? $item->old_values['name']
+                ?? null;
+            $baseSubject = class_basename((string) $item->subject_type).' #'.$item->subject_id;
+            $subjectSummary = is_string($subjectTitle) && trim($subjectTitle) !== ''
+                ? "{$subjectTitle} ({$baseSubject})"
+                : $baseSubject;
+
             $formatted[] = [
                 'id' => $item->id,
                 'action_value' => $item->action->value,
@@ -76,7 +86,7 @@ class AuditLogQueryService
                 'branch_code' => $item->branch?->code,
                 'target_user_name' => $item->targetUser?->name,
                 'target_user_url' => $item->targetUser !== null ? route('admin.staff.show', $item->targetUser) : null,
-                'subject_summary' => class_basename((string) $item->subject_type).' #'.$item->subject_id,
+                'subject_summary' => $subjectSummary,
                 'reason' => $item->reason,
                 'detail_url' => $canViewDetail ? route('admin.audit-logs.show', $item) : null,
             ];

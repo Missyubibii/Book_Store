@@ -1,18 +1,24 @@
 @props([
     'id',
     'title',
+    'open' => false,
+    'size' => 'md',
 ])
+
+@php
+    $dialogSizeClass = $size === 'lg' ? ' bs-ui-modal-dialog-lg' : '';
+@endphp
 
 <div
     id="{{ $id }}"
-    class="bs-ui-modal-backdrop bs-hidden"
+    class="bs-ui-modal-backdrop{{ $open ? '' : ' bs-hidden' }}"
     data-ui-modal
     role="dialog"
     aria-modal="true"
     aria-labelledby="{{ $id }}-title"
-    aria-hidden="true"
+    aria-hidden="{{ $open ? 'false' : 'true' }}"
 >
-    <div class="bs-ui-modal-dialog" data-ui-modal-dialog>
+    <div class="bs-ui-modal-dialog{{ $dialogSizeClass }}" data-ui-modal-dialog>
         <div class="bs-ui-modal-header">
             <h2 id="{{ $id }}-title" class="bs-ui-modal-title">{{ $title }}</h2>
             <button

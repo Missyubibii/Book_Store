@@ -338,5 +338,57 @@ All Stage 01B.3+ services, middleware, policies, commands, and UI workflows MUST
   - `roles.view` (`branch`, Branch Admin, restricted to authorized branch-role visibility)
   - These three permissions are approved for Stage 01B.3 catalog reconciliation in `RoleAndPermissionSeeder` BEFORE implementing `AuthorizationService`; they are NOT yet seeded or implicitly granted in Stage 01B.2.
 
+## 14. Development vs Production Isolation, Data-First Preview UI & AI Toolkit Conventions
+
+- **Development vs Production Separation (`App\Support\Environment\DeveloperToolsGate`)**:
+  - Developer-only catalog population utilities (AI taxonomy proposal generation, bulk metadata collection, raw manifest viewers, bulk manifest approval, and `bookstore:ai:catalog-import` / `bookstore:ai:taxonomy-generate` CLI commands) are enabled ONLY when BOTH `APP_ENV=local` AND `BOOKSTORE_DEV_TOOLS_ENABLED=true` (`config('bookstore.dev_tools_enabled')`, default `false`).
+  - Never rely on `APP_DEBUG=true`. In Production (or when `BOOKSTORE_DEV_TOOLS_ENABLED=false`), developer-only web routes protected by the `dev.tools` middleware (`EnsureDeveloperToolsEnabled`) return `HTTP 404`, and developer-only bulk CLI commands refuse execution.
+  - When enabled in local development, developer-only navigation is consolidated under a single sidebar entry **"Công cụ phát triển"** (`/quan-tri/cong-cu-phat-trien`). Production-safe catalog coverage analytics live separately under **"Thống kê danh mục"** (`/quan-tri/danh-muc-sach/thong-ke`).
+  - Reusable AI provider infrastructure (`GeminiModelDiscoveryService`, `GeminiModelRouter`, `GeminiErrorClassifier`, `bookstore:setup-ai`, `bookstore:ai:doctor`) remains decoupled from bulk-import utilities for future production AI features.
+- **Data-First Preview Cards & Bounded Scroll**:
+  - Administrative detail and overview sections must display meaningful real data by default using `<x-admin.preview-card>`, `<x-admin.bounded-scroll>`, and `<x-admin.compact-status-list>` rather than collapsing all content into empty accordions.
+- **No Stage/Prompt Identifiers in Code Comments**:
+  - Source-code comments (PHPDoc, JSDoc, Blade comments) must describe actual entry points, flows, outputs, and business/security invariants without embedding stage numbers or prompt plan identifiers.
+
+## 15. System-Wide Engineering Governance, Single Source of Truth & Merchandising Standards
+
+All current and future Book_Store modules MUST adhere to these owner-approved, system-wide engineering governance standards:
+
+### System-Wide AuditLog Standards
+- **Single Canonical Audit Trail**: Reuse `App\Models\AuditLog` (append-only, immutable) and `App\Enums\AuditAction` across every module. Never introduce parallel audit tables or duplicate audit logging mechanisms.
+- **Transactional Integrity**: Record `AuditLog` entries inside the same database transaction as the business mutation so any rollback leaves zero false audit rows.
+- **Complete & Accurate Payloads**: Store structured `old_values` and `new_values` snapshots for state-changing administrative operations without duplicating log rows for a single action.
+- **Zero-Secret Guarantee**: Never persist plaintext passwords, temporary passwords, password hashes, API keys, session IDs, tokens, or secrets in `old_values`, `new_values`, or `reason`.
+
+### Authorization Standards (Native Laravel RBAC)
+- **Laravel-Native Gates & Policies**: Enforce all server-side authorization using Laravel Gates, Policies (such as `App\Policies\CatalogPolicy`), route middleware (such as `super_admin.effective`), and `App\Services\Authorization\AuthorizationService`.
+- **No Parallel Permission Packages**: Do NOT install or introduce third-party permission packages (such as Spatie Laravel Permission) or parallel role/permission systems.
+- **Domain Invariants Over Blanket Bypass**: Even effective Super Admins remain bound by domain invariants, approval segregation, and transactional safety rules.
+
+### Unified Notifications & Vietnamese Localization
+- **100% Vietnamese User Interface**: Every customer-facing and administrative screen, validation message, enum label (`lang/vi/enums.php`), error page, and flash message MUST be written in natural, accurate Vietnamese.
+- **Unified Feedback Pattern**: Use the established session flash notification contract (`session('success')`, `session('error')`) and inline validation error blocks across admin and storefront layouts; avoid ad-hoc browser `alert()` dialogs or unlocalized English fallback strings.
+- **Consumer-Friendly Copy**: Never expose internal engineering terminology, prompt IDs, or raw AI model/debug jargon on customer-facing pages.
+
+### Business Invariants & Honest Data Representation
+- **Never Fabricate Data**: Never invent or fabricate missing author biographies, portraits, publisher histories, sales counts, bestseller rankings, ratings, or behavioral personalization claims when underlying verified data or modules do not yet exist. Render honest empty states or omit unavailable fields.
+- **Public Catalog Visibility**: Customer-facing storefront pages (Homepage, Catalog, Book Detail, Author Discovery, Publisher Discovery, Collection Discovery) MUST only display `published` books that have at least one `active` edition, and `published` collections. Draft, pending-review, hidden, or archived records MUST never leak to public routes (return HTTP 404 on direct access).
+- **Editorial & AI Safety**: AI-assisted merchandising or catalog features MUST reuse the centralized `App\Services\AI\GeminiModelRouter`, validate all AI-returned entity IDs against real database records, handle provider unavailability gracefully, and NEVER auto-publish unreviewed content.
+- **Collection Governance Rules (Owner-Approved — Rules A–G)**:
+  - **No Automatic Refresh**: Existing collections MUST NEVER auto-refresh on boot, page view, book creation, or book publication. No scheduler, queue, or background job may mutate collection membership automatically.
+  - **Refresh Always Creates a Pending Proposal**: Clicking **"Làm mới bộ sưu tập"** recalculates eligible books, shows additions/removals/ordering diff, saves a `pending` `BookCollectionProposal`, and NEVER modifies stored membership or ordering until an administrator explicitly clicks **"Phê duyệt & Áp dụng"**.
+  - **Approval Applies Atomically**: Approving a proposal replaces membership/ordering inside a single transaction with `AuditLog` while preserving pinned (`is_pinned`) and excluded (`is_excluded`) decisions.
+  - **Draft Books Disappear Immediately Without Mutating Admin Records**: Moving a book (even a pinned book) from `published` to `draft` MUST immediately hide it from every public Storefront surface while preserving its stored membership, sort order, and pinned status in collection administration with a clear Vietnamese ineligibility warning. Restoring eligibility restores its approved placement without creating a new proposal.
+
+### Single Source of Truth (SSOT)
+- **Reuse Over Duplication**: Reuse canonical Enums (`app/Enums/`), domain Models, Services (`BookCollectionService`, `WishlistService`, `GeminiModelRouter`), formatters (`App\Support\Formatters`, `App\Support\UnicodeText`), layouts (`layouts.storefront`, `layouts.admin`), and Blade components (`<x-storefront.book-card>`, `<x-storefront.collection-shelf>`, `<x-admin.preview-card>`, `<x-admin.bounded-scroll>`).
+- **Database Isolation**: Never run unapproved migrations or destructive operations against `database/database.sqlite` or modify real user data or `.env`.
+
+### Code Flow & Documentation Standards
+- **Traceable Workflows**: Maintain concise entry-point, next-step, output, and invariant flow comments on routes, controllers, services, and key views/scripts.
+- **Clean Comments**: Never embed stage numbers, prompt identifiers, or speculative plans in source-code comments. Keep documentation synchronized with the actual implementation.
+
+
+
 
 

@@ -41,6 +41,7 @@ class BranchAdministrationService
     public function __construct(
         private readonly AuthorizationService $authorization,
         private readonly DomainGuardService $domainGuard,
+        private readonly WarehouseCodeGenerator $warehouseCodeGenerator,
     ) {}
 
     /**
@@ -177,20 +178,34 @@ class BranchAdministrationService
             }
         }
 
-        $normalizedCode = $this->normalizeCode((string) ($input['code'] ?? ''));
+        $explicitCode = $this->normalizeCode((string) ($input['code'] ?? ''));
+        $provinceCode = isset($input['province_code']) && trim((string) $input['province_code']) !== ''
+            ? strtoupper(trim((string) $input['province_code']))
+            : null;
         $normalizedName = trim((string) ($input['name'] ?? ''));
         $normalizedAddress = $this->normalizeNullableString($input['address'] ?? null);
         $normalizedPhone = $this->normalizeNullableString($input['phone'] ?? null);
         $targetStatus = $this->resolveStatusInput($input['status'] ?? BranchStatus::Active->value);
 
-        $this->guardRetailBranchCode($normalizedCode);
+        if ($explicitCode !== '') {
+            $this->guardRetailBranchCode($explicitCode);
+        } elseif ($provinceCode === null) {
+            throw ValidationException::withMessages([
+                'province_code' => 'Vui lòng chọn Tỉnh/Thành phố để hệ thống tự động sinh mã kho/chi nhánh.',
+            ]);
+        } elseif (! $this->warehouseCodeGenerator->isValidProvinceCode($provinceCode)) {
+            throw ValidationException::withMessages([
+                'province_code' => 'Tỉnh/Thành phố được chọn không hợp lệ.',
+            ]);
+        }
 
         $connection = DB::connection();
         $this->configureSqliteBusyTimeout($connection);
 
         return $connection->transaction(function () use (
             $actor,
-            $normalizedCode,
+            $explicitCode,
+            $provinceCode,
             $normalizedName,
             $normalizedAddress,
             $normalizedPhone,
@@ -198,6 +213,10 @@ class BranchAdministrationService
             $ipAddress,
             $userAgent,
         ): Branch {
+            $normalizedCode = $explicitCode !== ''
+                ? $explicitCode
+                : $this->warehouseCodeGenerator->generateForProvince((string) $provinceCode);
+
             if ($this->branchCodeExists($normalizedCode)) {
                 throw ValidationException::withMessages([
                     'code' => 'Mã chi nhánh này đã tồn tại trong hệ thống. Vui lòng chọn mã khác.',

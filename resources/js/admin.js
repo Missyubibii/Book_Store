@@ -487,6 +487,85 @@ export const initAdminUi = (root = document) => {
     initSmartScroll(root);
     initAdminShell(root);
     initUiModals(root);
+    initBookCoverPreview(root);
+};
+
+/**
+ * Khởi tạo xem trước ảnh bìa sách trực tiếp trên trình duyệt trước khi gửi biểu mẫu.
+ *
+ * Luồng tương tác:
+ * Chọn tệp ảnh `[data-cover-input]` -> Kiểm tra định dạng ảnh -> Hiển thị bản xem trước
+ * tại `[data-cover-preview]` và hiển thị nút xóa chọn `[data-cover-clear]`.
+ *
+ * @param {Document|HTMLElement} root Vùng DOM cần gắn trình lắng nghe.
+ * @returns {void}
+ */
+const initBookCoverPreview = (root = document) => {
+    const containers = root.querySelectorAll('[data-cover-uploader]');
+    containers.forEach((container) => {
+        if (container.dataset.bsCoverBound === '1') {
+            return;
+        }
+        container.dataset.bsCoverBound = '1';
+
+        const input = container.querySelector('[data-cover-input]');
+        const previewImg = container.querySelector('[data-cover-preview]');
+        const placeholder = container.querySelector('[data-cover-placeholder]');
+        const filenameEl = container.querySelector('[data-cover-filename]');
+        const clearBtn = container.querySelector('[data-cover-clear]');
+
+        if (!input) {
+            return;
+        }
+
+        const initialSrc = previewImg?.getAttribute('data-initial-src') || '';
+
+        const resetPreview = () => {
+            input.value = '';
+            if (previewImg) {
+                if (initialSrc) {
+                    previewImg.src = initialSrc;
+                    previewImg.classList.remove('bs-hidden');
+                    placeholder?.classList.add('bs-hidden');
+                } else {
+                    previewImg.removeAttribute('src');
+                    previewImg.classList.add('bs-hidden');
+                    placeholder?.classList.remove('bs-hidden');
+                }
+            }
+            if (filenameEl) {
+                filenameEl.textContent = initialSrc ? 'Đang dùng ảnh bìa hiện tại' : 'Chưa chọn tệp ảnh bìa';
+            }
+            clearBtn?.classList.add('bs-hidden');
+        };
+
+        input.addEventListener('change', () => {
+            const file = input.files?.[0];
+            if (!file) {
+                resetPreview();
+                return;
+            }
+
+            if (filenameEl) {
+                const sizeKb = Math.max(1, Math.round(file.size / 1024));
+                filenameEl.textContent = `${file.name} (${sizeKb} KB)`;
+            }
+
+            if (file.type.startsWith('image/') && previewImg) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    previewImg.src = String(event.target?.result || '');
+                    previewImg.classList.remove('bs-hidden');
+                    placeholder?.classList.add('bs-hidden');
+                };
+                reader.readAsDataURL(file);
+            }
+
+            clearBtn?.classList.remove('bs-hidden');
+        });
+
+        clearBtn?.addEventListener('click', resetPreview);
+    });
 };
 
 /**

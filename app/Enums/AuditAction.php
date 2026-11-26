@@ -30,6 +30,22 @@ enum AuditAction: string
     case SuperAdminBootstrapped = 'super_admin_bootstrapped';
     case BranchCreated = 'branch_created';
     case BranchUpdated = 'branch_updated';
+    case BookCreated = 'book_created';
+    case BookUpdated = 'book_updated';
+    case BookStatusChanged = 'book_status_changed';
+    case BookDeleted = 'book_deleted';
+    case BookEditionCreated = 'book_edition_created';
+    case BookEditionUpdated = 'book_edition_updated';
+    case BookEditionDeleted = 'book_edition_deleted';
+    case BookMediaUpdated = 'book_media_updated';
+    case CatalogTaxonomyChanged = 'catalog_taxonomy_changed';
+    case CollectionCreated = 'collection_created';
+    case CollectionUpdated = 'collection_updated';
+    case CollectionStatusChanged = 'collection_status_changed';
+    case CollectionDeleted = 'collection_deleted';
+    case CollectionItemsUpdated = 'collection_items_updated';
+    case CollectionProposalGenerated = 'collection_proposal_generated';
+    case CollectionProposalReviewed = 'collection_proposal_reviewed';
 
     /**
      * Danh sách giá trị chuỗi hợp lệ lưu trong cơ sở dữ liệu.

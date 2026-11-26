@@ -238,6 +238,71 @@
                     @endif
                 @endif
 
+                {{-- NHÓM: DANH MỤC SÁCH --}}
+                @if ($canAccessDashboard)
+                    <div class="bs-ad-sidebar-section-title">
+                        DANH MỤC SÁCH
+                    </div>
+
+                    <a
+                        href="{{ route('admin.books.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.books.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.books.*')) aria-current="page" @endif
+                        title="Quản lý sách"
+                        aria-label="Quản lý sách"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Quản lý sách</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.catalog.taxonomy.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.catalog.taxonomy.*', 'admin.catalog.categories.*', 'admin.catalog.authors.*', 'admin.catalog.publishers.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.catalog.taxonomy.*', 'admin.catalog.categories.*', 'admin.catalog.authors.*', 'admin.catalog.publishers.*')) aria-current="page" @endif
+                        title="Phân loại danh mục"
+                        aria-label="Phân loại danh mục"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>
+                            <line x1="7" y1="7" x2="7.01" y2="7"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Phân loại danh mục</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.collections.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.collections.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.collections.*')) aria-current="page" @endif
+                        title="Bộ sưu tập sách"
+                        aria-label="Bộ sưu tập sách"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                            <polyline points="2 17 12 22 22 17"/>
+                            <polyline points="2 12 12 17 22 12"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Bộ sưu tập sách</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.catalog.statistics.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.catalog.statistics.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.catalog.statistics.*')) aria-current="page" @endif
+                        title="Thống kê danh mục"
+                        aria-label="Thống kê danh mục"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="18" y1="20" x2="18" y2="10"/>
+                            <line x1="12" y1="20" x2="12" y2="4"/>
+                            <line x1="6" y1="20" x2="6" y2="14"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Thống kê danh mục</span>
+                    </a>
+                @endif
+
                 {{-- NHÓM: QUẢN TRỊ --}}
                 @if ($canAccessDashboard)
                     <div class="bs-ad-sidebar-section-title">
@@ -256,6 +321,22 @@
                         </svg>
                         <span class="bs-ad-nav-label">Nhật ký hoạt động</span>
                     </a>
+
+                    @if (\App\Support\Environment\DeveloperToolsGate::isEnabled())
+                        <a
+                            href="{{ route('admin.devtools.index') }}"
+                            class="bs-ad-sidebar-link {{ request()->routeIs('admin.devtools.*', 'admin.catalog.structure.*', 'admin.catalog.import.*') ? 'is-active' : '' }}"
+                            @if (request()->routeIs('admin.devtools.*', 'admin.catalog.structure.*', 'admin.catalog.import.*')) aria-current="page" @endif
+                            title="Công cụ phát triển"
+                            aria-label="Công cụ phát triển"
+                        >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="16 18 22 12 16 6"/>
+                                <polyline points="8 6 2 12 8 18"/>
+                            </svg>
+                            <span class="bs-ad-nav-label">Công cụ phát triển</span>
+                        </a>
+                    @endif
                 @endif
             </nav>
         </aside>

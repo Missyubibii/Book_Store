@@ -7,11 +7,17 @@ namespace App\Providers;
 use App\Database\BookStoreSqliteConnection;
 use App\Enums\BranchStatus;
 use App\Enums\RoleScope;
+use App\Models\Author;
+use App\Models\Book;
+use App\Models\BookCategory;
+use App\Models\BookTag;
 use App\Models\Branch;
 use App\Models\Permission;
+use App\Models\Publisher;
 use App\Models\StaffActivationProposal;
 use App\Models\User;
 use App\Policies\BranchPolicy;
+use App\Policies\CatalogPolicy;
 use App\Policies\StaffActivationProposalPolicy;
 use App\Policies\UserGovernancePolicy;
 use App\Services\Authorization\AuthorizationService;
@@ -100,6 +106,11 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Branch::class, BranchPolicy::class);
         Gate::policy(StaffActivationProposal::class, StaffActivationProposalPolicy::class);
         Gate::policy(User::class, UserGovernancePolicy::class);
+        Gate::policy(Book::class, CatalogPolicy::class);
+        Gate::policy(BookCategory::class, CatalogPolicy::class);
+        Gate::policy(BookTag::class, CatalogPolicy::class);
+        Gate::policy(Author::class, CatalogPolicy::class);
+        Gate::policy(Publisher::class, CatalogPolicy::class);
 
         $permissionScopes = PermissionCatalog::scopeByCode();
 

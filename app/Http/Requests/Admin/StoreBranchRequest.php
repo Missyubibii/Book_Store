@@ -23,8 +23,12 @@ class StoreBranchRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $rawCode = trim((string) $this->input('code', ''));
+        $rawProvince = trim((string) $this->input('province_code', ''));
+
         $this->merge([
-            'code' => Str::upper(trim((string) $this->input('code', ''))),
+            'code' => $rawCode !== '' ? Str::upper($rawCode) : null,
+            'province_code' => $rawProvince !== '' ? Str::upper($rawProvince) : null,
             'name' => trim((string) $this->input('name', '')),
             'address' => $this->filled('address') ? trim((string) $this->input('address')) : null,
             'phone' => $this->filled('phone') ? trim((string) $this->input('phone')) : null,
@@ -36,9 +40,18 @@ class StoreBranchRequest extends FormRequest
      */
     public function rules(): array
     {
+        $validProvinces = array_keys((array) config('vietnam_provinces', []));
+
         return [
+            'province_code' => [
+                'required_without:code',
+                'nullable',
+                'string',
+                Rule::in($validProvinces),
+            ],
             'code' => [
-                'required',
+                'required_without:province_code',
+                'nullable',
                 'string',
                 'max:32',
                 'regex:'.BranchAdministrationService::RETAIL_CODE_REGEX,
@@ -59,7 +72,9 @@ class StoreBranchRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'code.required' => 'Vui lòng nhập mã chi nhánh.',
+            'province_code.required_without' => 'Vui lòng chọn Tỉnh/Thành phố để hệ thống tự động sinh mã chi nhánh/kho.',
+            'province_code.in' => 'Tỉnh/Thành phố được chọn không hợp lệ.',
+            'code.required_without' => 'Vui lòng chọn Tỉnh/Thành phố hoặc nhập mã chi nhánh hợp lệ.',
             'code.max' => 'Mã chi nhánh không được vượt quá 32 ký tự.',
             'code.regex' => 'Mã chi nhánh chỉ được gồm 3–32 ký tự chữ in hoa, số, gạch ngang (-) hoặc gạch dưới (_).',
             'code.not_in' => 'Mã CENTRAL_WH được dành riêng cho Kho trung tâm Book_Store và không thể dùng cho chi nhánh bán lẻ.',

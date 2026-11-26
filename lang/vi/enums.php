@@ -75,6 +75,66 @@ return [
         'super_admin_bootstrapped' => 'Khởi tạo Super Admin hệ thống',
         'branch_created' => 'Tạo chi nhánh mới',
         'branch_updated' => 'Cập nhật thông tin chi nhánh',
+        'book_created' => 'Tạo tác phẩm sách mới',
+        'book_updated' => 'Cập nhật thông tin tác phẩm sách',
+        'book_status_changed' => 'Thay đổi trạng thái phát hành sách',
+        'book_deleted' => 'Xóa tác phẩm sách',
+        'book_edition_created' => 'Thêm phiên bản sách',
+        'book_edition_updated' => 'Cập nhật phiên bản & giá bán sách',
+        'book_edition_deleted' => 'Xóa phiên bản sách',
+        'book_media_updated' => 'Cập nhật hình ảnh sản phẩm sách',
+        'catalog_taxonomy_changed' => 'Cập nhật danh mục phân loại sách',
+        'collection_created' => 'Tạo bộ sưu tập sách',
+        'collection_updated' => 'Cập nhật bộ sưu tập sách',
+        'collection_status_changed' => 'Thay đổi trạng thái bộ sưu tập sách',
+        'collection_deleted' => 'Xóa bộ sưu tập sách',
+        'collection_items_updated' => 'Cập nhật danh sách sách trong bộ sưu tập',
+        'collection_proposal_generated' => 'Tạo đề xuất bộ sưu tập sách',
+        'collection_proposal_reviewed' => 'Phê duyệt / từ chối đề xuất bộ sưu tập sách',
+    ],
+
+    'book_status' => [
+        'draft' => 'Bản nháp',
+        'published' => 'Đang phát hành',
+        'archived' => 'Ngừng kinh doanh',
+    ],
+
+    'book_format' => [
+        'printed' => 'Sách in',
+        'ebook' => 'eBook',
+    ],
+
+    'edition_status' => [
+        'active' => 'Đang bán',
+        'inactive' => 'Tạm ngừng',
+    ],
+
+    'collection_type' => [
+        'manual' => 'Thủ công',
+        'rule_based' => 'Theo quy tắc',
+        'ai_proposed' => 'Đề xuất bằng AI',
+    ],
+
+    'collection_status' => [
+        'draft' => 'Bản nháp',
+        'pending_review' => 'Chờ phê duyệt',
+        'published' => 'Đang hiển thị',
+        'hidden' => 'Đang ẩn',
+        'archived' => 'Đã lưu trữ',
+    ],
+
+    'collection_placement' => [
+        'homepage' => 'Trang chủ',
+        'catalog' => 'Danh mục sách',
+        'book_detail' => 'Trang chi tiết sách',
+        'author_publisher' => 'Trang tác giả / NXB',
+        'all' => 'Tất cả vị trí',
+    ],
+
+    'collection_proposal_status' => [
+        'pending' => 'Chờ phê duyệt',
+        'approved' => 'Đã phê duyệt',
+        'rejected' => 'Đã từ chối',
     ],
 
 ];

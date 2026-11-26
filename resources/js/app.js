@@ -1,5 +1,7 @@
 import './bootstrap';
 import { initAdminUi, registerAdminAlpine } from './admin';
+import { initAdminBookDetail, registerAdminBookDetailAlpine } from './admin-book-detail';
+import { initAdminBookQuickCreate } from './admin-book-quick-create';
 import { initAuthUi, registerAuthAlpine } from './auth';
 import { initNotificationCenter, registerNotificationAlpine } from './notifications';
 import { initStorefrontUi, registerStorefrontAlpine } from './storefront';
@@ -11,6 +13,7 @@ import { initStorefrontUi, registerStorefrontAlpine } from './storefront';
 document.addEventListener('alpine:init', () => {
     if (window.Alpine) {
         registerAdminAlpine(window.Alpine);
+        registerAdminBookDetailAlpine(window.Alpine);
         registerAuthAlpine(window.Alpine);
         registerNotificationAlpine(window.Alpine);
         registerStorefrontAlpine(window.Alpine);
@@ -19,6 +22,7 @@ document.addEventListener('alpine:init', () => {
 
 if (window.Alpine) {
     registerAdminAlpine(window.Alpine);
+    registerAdminBookDetailAlpine(window.Alpine);
     registerAuthAlpine(window.Alpine);
     registerNotificationAlpine(window.Alpine);
     registerStorefrontAlpine(window.Alpine);
@@ -29,6 +33,8 @@ const bootFrontendModules = () => {
     initAuthUi(document);
     initStorefrontUi(document);
     initAdminUi(document);
+    initAdminBookDetail(document);
+    initAdminBookQuickCreate(document);
 };
 
 if (document.readyState === 'loading') {

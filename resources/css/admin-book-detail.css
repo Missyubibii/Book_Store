@@ -1,0 +1,598 @@
+/* ==========================================================================
+   Trang Chi tiết Sách Quản trị (`/quan-tri/sach/{book}`) — Liquid White
+   Bố cục cân đối 35% (Thư viện ảnh tương tác) / 65% (Thông tin & Phiên bản)
+   ========================================================================== */
+
+.bs-bd-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+@media (min-width: 1024px) {
+    .bs-bd-hero {
+        grid-template-columns: minmax(17.5rem, 35%) minmax(0, 1fr);
+        gap: 1.5rem;
+    }
+}
+
+.bs-bd-card {
+    background-color: var(--bs-bg, #FFFFFF);
+    border: 1px solid var(--bs-border, #E5E5EA);
+    border-radius: 1rem;
+    padding: clamp(1rem, 2vw, 1.375rem);
+    box-shadow: 0 1px 2px rgba(29, 29, 31, 0.04);
+    min-width: 0;
+}
+
+/* ==================== THƯ VIỆN ẢNH TƯƠNG TÁC (CỘT TRÁI 35%) ==================== */
+.bs-bd-gallery {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    position: relative;
+}
+
+.bs-bd-stage {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    width: 100%;
+    max-height: 28rem;
+    background-color: #FAFAFB;
+    border: 1px solid var(--bs-border, #E5E5EA);
+    border-radius: 0.875rem;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.bs-bd-stage.is-dragging {
+    border: 2px dashed var(--bs-accent, #1E4D3B);
+    background-color: var(--bs-accent-tint, #EEF5F2);
+}
+
+.bs-bd-stage-btn {
+    width: 100%;
+    height: 100%;
+    padding: 0.75rem;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.bs-bd-stage-img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 0.375rem;
+    box-shadow: 0 4px 16px rgba(29, 29, 31, 0.08);
+    display: block;
+}
+
+.bs-bd-stage-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.625rem;
+    padding: 1.5rem;
+    color: var(--bs-text-secondary, #6E6E73);
+    width: 100%;
+    height: 100%;
+}
+
+.bs-bd-stage-empty-icon {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 0.875rem;
+    background-color: var(--bs-bg, #FFFFFF);
+    border: 1px solid var(--bs-border, #E5E5EA);
+    color: var(--bs-accent, #1E4D3B);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.bs-bd-stage-empty-title {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--bs-text, #1D1D1F);
+}
+
+.bs-bd-stage-empty-hint {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    max-width: 16rem;
+}
+
+.bs-bd-cover-pill {
+    position: absolute;
+    top: 0.625rem;
+    left: 0.625rem;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background-color: rgba(30, 77, 59, 0.92);
+    color: #FFFFFF;
+    font-size: 0.75rem;
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.bs-bd-nav-btn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 999px;
+    border: 1px solid var(--bs-border, #E5E5EA);
+    background-color: rgba(255, 255, 255, 0.92);
+    color: var(--bs-text, #1D1D1F);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(29, 29, 31, 0.08);
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bs-bd-nav-btn:hover {
+    background-color: #FFFFFF;
+    color: var(--bs-accent, #1E4D3B);
+}
+
+.bs-bd-nav-prev {
+    left: 0.5rem;
+}
+
+.bs-bd-nav-next {
+    right: 0.5rem;
+}
+
+.bs-bd-stage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.bs-bd-stage-counter {
+    font-size: 0.8125rem;
+    color: var(--bs-text-secondary, #6E6E73);
+}
+
+.bs-bd-stage-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+/* Dải thumbnail ngang + nút xóa nhanh + ô "+ Thêm ảnh" */
+.bs-bd-thumbs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.875rem, 1fr));
+    gap: 0.5rem;
+}
+
+.bs-bd-thumb-wrap {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    border-radius: 0.5rem;
+}
+
+.bs-bd-thumb-btn {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 2px solid var(--bs-border, #E5E5EA);
+    border-radius: 0.5rem;
+    overflow: hidden;
+    background-color: #FAFAFB;
+    cursor: pointer;
+    display: block;
+    transition: border-color 140ms ease;
+}
+
+.bs-bd-thumb-btn.is-active,
+.bs-bd-thumb-btn:hover {
+    border-color: var(--bs-accent, #1E4D3B);
+}
+
+.bs-bd-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.bs-bd-thumb-del {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    background-color: rgba(29, 29, 31, 0.78);
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.bs-bd-thumb-wrap:hover .bs-bd-thumb-del,
+.bs-bd-thumb-wrap:focus-within .bs-bd-thumb-del,
+.bs-bd-thumb-del:focus-visible {
+    opacity: 1;
+}
+
+.bs-bd-thumb-del:hover {
+    background-color: var(--bs-danger, #D92D20);
+}
+
+@media (hover: none) {
+    .bs-bd-thumb-del {
+        opacity: 1;
+    }
+}
+
+.bs-bd-thumb-add,
+.bs-bd-thumb-more {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: 3 / 4;
+    border-radius: 0.5rem;
+    border: 1.5px dashed #C7C7CC;
+    background-color: #FAFAFB;
+    color: var(--bs-accent, #1E4D3B);
+    font-size: 0.75rem;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    text-align: center;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.bs-bd-thumb-add:hover,
+.bs-bd-thumb-more:hover {
+    background-color: var(--bs-accent-tint, #EEF5F2);
+    border-color: var(--bs-accent, #1E4D3B);
+}
+
+.bs-bd-drop-overlay {
+    position: absolute;
+    inset: 0;
+    background-color: rgba(238, 245, 242, 0.92);
+    color: var(--bs-accent, #1E4D3B);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    pointer-events: none;
+    z-index: 4;
+}
+
+.bs-bd-toast {
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    font-weight: 500;
+}
+
+.bs-bd-toast-success {
+    background-color: var(--bs-success-bg, #F0FDF4);
+    border: 1px solid var(--bs-success-border, #BBF7D0);
+    color: var(--bs-success, #157F3B);
+}
+
+.bs-bd-toast-error {
+    background-color: var(--bs-danger-bg, #FEF3F2);
+    border: 1px solid var(--bs-danger-border, #FECDCA);
+    color: var(--bs-danger, #D92D20);
+}
+
+/* Lightbox xem ảnh lớn */
+.bs-bd-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background-color: rgba(29, 29, 31, 0.86);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+}
+
+.bs-bd-lightbox-panel {
+    position: relative;
+    max-width: min(92vw, 54rem);
+    max-height: 90vh;
+    background-color: #FFFFFF;
+    border-radius: 1rem;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.bs-bd-lightbox-img {
+    max-width: 100%;
+    max-height: 70vh;
+    object-fit: contain;
+    display: block;
+    margin: 0 auto;
+    border-radius: 0.5rem;
+}
+
+.bs-bd-lightbox-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+/* ==================== THÔNG TIN CHÍNH & PHIÊN BẢN (CỘT PHẢI 65%) ==================== */
+.bs-bd-summary-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+    min-width: 0;
+}
+
+.bs-bd-title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.bs-bd-title {
+    margin: 0;
+    font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+    font-weight: 700;
+    line-height: 1.28;
+    color: var(--bs-text, #1D1D1F);
+    overflow-wrap: break-word;
+}
+
+.bs-bd-subtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.9375rem;
+    color: var(--bs-text-secondary, #6E6E73);
+    overflow-wrap: break-word;
+}
+
+.bs-bd-price-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.875rem 1rem;
+    background-color: var(--bs-surface, #F5F5F7);
+    border-radius: 0.75rem;
+}
+
+.bs-bd-price-main {
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+    font-weight: 700;
+    color: var(--bs-accent, #1E4D3B);
+}
+
+.bs-bd-price-compare {
+    font-size: 0.875rem;
+    color: var(--bs-text-secondary, #6E6E73);
+    text-decoration: line-through;
+    margin-left: 0.5rem;
+}
+
+.bs-bd-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem 1.25rem;
+    padding-top: 0.25rem;
+}
+
+.bs-bd-meta-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1875rem;
+    min-width: 0;
+}
+
+.bs-bd-meta-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--bs-text-secondary, #6E6E73);
+}
+
+.bs-bd-meta-value {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--bs-text, #1D1D1F);
+    overflow-wrap: break-word;
+}
+
+.bs-bd-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.bs-bd-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background-color: var(--bs-surface, #F5F5F7);
+    border: 1px solid var(--bs-border, #E5E5EA);
+    color: var(--bs-text, #1D1D1F);
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+.bs-bd-status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-top: 0.875rem;
+    border-top: 1px solid var(--bs-border, #E5E5EA);
+}
+
+.bs-bd-status-form {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+/* Thẻ phiên bản gọn (khi có 1-2 phiên bản) */
+.bs-bd-editions-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+}
+
+.bs-bd-section-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--bs-text, #1D1D1F);
+}
+
+.bs-bd-edition-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 0.75rem;
+}
+
+.bs-bd-edition-card {
+    border: 1px solid var(--bs-border, #E5E5EA);
+    border-radius: 0.75rem;
+    padding: 0.875rem 1rem;
+    background-color: #FFFFFF;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.bs-bd-edition-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.bs-bd-edition-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--bs-border, #E5E5EA);
+}
+
+/* ==================== CÁC KHỐI THU GỌN PHÍA DƯỚI ==================== */
+.bs-bd-lower-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.bs-bd-collapsible-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.bs-bd-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--bs-border, #E5E5EA);
+    border-radius: 0.5rem;
+    background-color: #FFFFFF;
+    color: var(--bs-accent, #1E4D3B);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+}
+
+.bs-bd-toggle-btn:hover {
+    background-color: var(--bs-surface, #F5F5F7);
+}
+
+.bs-bd-chevron {
+    width: 1rem;
+    height: 1rem;
+    transition: transform 180ms ease;
+}
+
+.bs-bd-chevron.is-open {
+    transform: rotate(180deg);
+}
+
+.bs-bd-prose {
+    margin: 0.75rem 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.65;
+    color: var(--bs-text, #1D1D1F);
+    overflow-wrap: break-word;
+}
+
+.bs-bd-prose-clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.bs-bd-spec-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1.25rem;
+    margin-top: 0.875rem;
+    padding-top: 0.875rem;
+    border-top: 1px solid var(--bs-border, #E5E5EA);
+}

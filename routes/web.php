@@ -3,8 +3,14 @@
 use App\Http\Controllers\Admin\AccountManagementController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\BookCollectionController;
+use App\Http\Controllers\Admin\BookController;
 use App\Http\Controllers\Admin\BranchController;
+use App\Http\Controllers\Admin\CatalogImportController;
+use App\Http\Controllers\Admin\CatalogStructureController;
+use App\Http\Controllers\Admin\CatalogTaxonomyController;
 use App\Http\Controllers\Admin\CentralWarehouseController;
+use App\Http\Controllers\Admin\DeveloperToolsController;
 use App\Http\Controllers\Admin\StaffApprovalController;
 use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Auth\AccountSecurityController;
@@ -15,7 +21,14 @@ use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Staff\MandatoryPasswordChangeController;
 use App\Http\Controllers\Staff\StaffGoogleOnboardingController;
+use App\Http\Controllers\Storefront\AuthorDiscoveryController;
+use App\Http\Controllers\Storefront\BookCatalogController;
+use App\Http\Controllers\Storefront\BookMediaController;
+use App\Http\Controllers\Storefront\CollectionDiscoveryController;
 use App\Http\Controllers\Storefront\HomeController;
+use App\Http\Controllers\Storefront\PublisherDiscoveryController;
+use App\Http\Controllers\Storefront\ShoppingCartController;
+use App\Http\Controllers\Storefront\WishlistController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -26,6 +39,34 @@ use Illuminate\Support\Facades\Route;
 
 // Trang chủ công khai hiệu sách (Storefront Public Entry Point -> HomeController)
 Route::get('/', HomeController::class)->name('home');
+
+// Danh mục sách công khai, Chi tiết tác phẩm & Tệp đọc thử/ảnh sản phẩm di động
+Route::get('/sach', [BookCatalogController::class, 'index'])->name('storefront.books.index');
+Route::get('/sach/{book:slug}', [BookCatalogController::class, 'show'])->name('storefront.books.show');
+Route::get('/tac-gia/{author:slug}', [AuthorDiscoveryController::class, 'show'])->name('storefront.authors.show');
+Route::get('/nha-xuat-ban/{publisher:slug}', [PublisherDiscoveryController::class, 'show'])->name('storefront.publishers.show');
+Route::get('/bo-suu-tap/{slug}', [CollectionDiscoveryController::class, 'show'])->name('storefront.collections.show');
+Route::get('/sach/{book:slug}/doc-thu/{edition}', [BookMediaController::class, 'preview'])
+    ->whereNumber('edition')
+    ->name('storefront.books.preview');
+Route::get('/phuong-tien-sach/{book}/bia', [BookMediaController::class, 'cover'])
+    ->whereNumber('book')
+    ->name('storefront.books.cover');
+Route::get('/phuong-tien-sach/{book}/anh/{image}', [BookMediaController::class, 'image'])
+    ->whereNumber(['book', 'image'])
+    ->name('storefront.books.image');
+
+// Giỏ hàng Phiên làm việc (Session-Based Shopping Cart — Module 3)
+Route::get('/gio-hang', [ShoppingCartController::class, 'index'])->name('storefront.cart.index');
+Route::post('/gio-hang/them', [ShoppingCartController::class, 'store'])->name('storefront.cart.store');
+Route::patch('/gio-hang/cap-nhat/{edition}', [ShoppingCartController::class, 'update'])
+    ->whereNumber('edition')
+    ->name('storefront.cart.update');
+Route::delete('/gio-hang/xoa/{edition}', [ShoppingCartController::class, 'destroy'])
+    ->whereNumber('edition')
+    ->name('storefront.cart.destroy');
+Route::delete('/gio-hang/lam-trong', [ShoppingCartController::class, 'clear'])
+    ->name('storefront.cart.clear');
 
 /*
 |--------------------------------------------------------------------------
@@ -84,6 +125,16 @@ Route::middleware(['auth', 'account.active'])->group(function () {
 
     Route::post('/tai-khoan/huy-lien-ket-google', [AccountSecurityController::class, 'unlinkGoogle'])
         ->name('account.google.unlink');
+
+    // Tủ sách Yêu thích của độc giả (Wishlist / Favorites — Module 3)
+    Route::get('/yeu-thich', [WishlistController::class, 'index'])
+        ->name('storefront.wishlist.index');
+    Route::post('/yeu-thich/{book}', [WishlistController::class, 'store'])
+        ->whereNumber('book')
+        ->name('storefront.wishlist.store');
+    Route::delete('/yeu-thich/{book}', [WishlistController::class, 'destroy'])
+        ->whereNumber('book')
+        ->name('storefront.wishlist.destroy');
 });
 
 // Liên kết tài khoản Google Doanh nghiệp có chữ ký số bảo mật cho nhân sự (Corporate Google Onboarding)
@@ -220,7 +271,7 @@ Route::middleware(['auth', 'account.active', 'staff.active'])
             ->whereNumber('staff')
             ->name('staff.google-invite');
 
-        // Trung tâm Quản trị Tài khoản Thống nhất (Stage 01B.6 - Super Admin only)
+        // Trung tâm Quản trị Tài khoản (Stage 01B.6 - Super Admin only)
         Route::get('/tai-khoan', [AccountManagementController::class, 'index'])
             ->middleware('super_admin.effective')
             ->name('accounts.index');
@@ -243,4 +294,157 @@ Route::middleware(['auth', 'account.active', 'staff.active'])
             ->whereNumber('auditLog')
             ->middleware('super_admin.effective')
             ->name('audit-logs.show');
+
+        // Quản trị Danh mục sách: Phân loại (Thể loại, Tác giả, NXB) & Tác phẩm / Phiên bản in-eBook
+        Route::middleware('super_admin.effective')->group(function () {
+            Route::get('/danh-muc-sach', [CatalogTaxonomyController::class, 'index'])
+                ->name('catalog.taxonomy.index');
+
+            // Thống kê độ phủ danh mục dành cho vận hành chính thức (Production-safe analytics)
+            Route::get('/danh-muc-sach/thong-ke', [CatalogStructureController::class, 'statistics'])
+                ->name('catalog.statistics.index');
+
+            // Công cụ phát triển (Developer-Only Routes: trả về HTTP 404 khi ở Production hoặc khi tắt cờ dev_tools_enabled)
+            Route::middleware('dev.tools')->group(function () {
+                Route::get('/cong-cu-phat-trien', [DeveloperToolsController::class, 'index'])
+                    ->name('devtools.index');
+
+                Route::get('/danh-muc-sach/cau-truc', [CatalogStructureController::class, 'index'])
+                    ->name('catalog.structure.index');
+                Route::post('/danh-muc-sach/cau-truc/tao-de-xuat', [CatalogStructureController::class, 'generate'])
+                    ->name('catalog.structure.generate');
+                Route::post('/danh-muc-sach/cau-truc/{manifestId}/phe-duyet', [CatalogStructureController::class, 'approve'])
+                    ->where('manifestId', '[A-Za-z0-9_\-]+')
+                    ->name('catalog.structure.approve');
+
+                Route::get('/danh-muc-sach/nhap-du-lieu', [CatalogImportController::class, 'index'])
+                    ->name('catalog.import.index');
+                Route::post('/danh-muc-sach/nhap-du-lieu/thu-thap', [CatalogImportController::class, 'collect'])
+                    ->name('catalog.import.collect');
+                Route::post('/danh-muc-sach/nhap-du-lieu/{manifestId}/phe-duyet', [CatalogImportController::class, 'approve'])
+                    ->where('manifestId', '[A-Za-z0-9_\-]+')
+                    ->name('catalog.import.approve');
+            });
+
+            Route::post('/danh-muc-sach/the-loai', [CatalogTaxonomyController::class, 'storeCategory'])
+                ->name('catalog.categories.store');
+            Route::patch('/danh-muc-sach/the-loai/{category}', [CatalogTaxonomyController::class, 'updateCategory'])
+                ->whereNumber('category')
+                ->name('catalog.categories.update');
+            Route::delete('/danh-muc-sach/the-loai/{category}', [CatalogTaxonomyController::class, 'destroyCategory'])
+                ->whereNumber('category')
+                ->name('catalog.categories.destroy');
+
+            Route::post('/danh-muc-sach/tac-gia', [CatalogTaxonomyController::class, 'storeAuthor'])
+                ->name('catalog.authors.store');
+            Route::patch('/danh-muc-sach/tac-gia/{author}', [CatalogTaxonomyController::class, 'updateAuthor'])
+                ->whereNumber('author')
+                ->name('catalog.authors.update');
+            Route::delete('/danh-muc-sach/tac-gia/{author}', [CatalogTaxonomyController::class, 'destroyAuthor'])
+                ->whereNumber('author')
+                ->name('catalog.authors.destroy');
+
+            Route::post('/danh-muc-sach/nha-xuat-ban', [CatalogTaxonomyController::class, 'storePublisher'])
+                ->name('catalog.publishers.store');
+            Route::post('/danh-muc-sach/the-mo-ta', [CatalogTaxonomyController::class, 'storeTag'])
+                ->name('catalog.tags.store');
+            Route::patch('/danh-muc-sach/nha-xuat-ban/{publisher}', [CatalogTaxonomyController::class, 'updatePublisher'])
+                ->whereNumber('publisher')
+                ->name('catalog.publishers.update');
+            Route::delete('/danh-muc-sach/nha-xuat-ban/{publisher}', [CatalogTaxonomyController::class, 'destroyPublisher'])
+                ->whereNumber('publisher')
+                ->name('catalog.publishers.destroy');
+
+            Route::get('/sach', [BookController::class, 'index'])
+                ->name('books.index');
+            Route::get('/sach/tao-moi', [BookController::class, 'create'])
+                ->name('books.create');
+            Route::post('/sach', [BookController::class, 'store'])
+                ->name('books.store');
+            Route::get('/sach/{book}', [BookController::class, 'show'])
+                ->whereNumber('book')
+                ->name('books.show');
+            Route::get('/sach/{book}/chinh-sua', [BookController::class, 'edit'])
+                ->whereNumber('book')
+                ->name('books.edit');
+            Route::patch('/sach/{book}', [BookController::class, 'update'])
+                ->whereNumber('book')
+                ->name('books.update');
+            Route::delete('/sach/{book}', [BookController::class, 'destroy'])
+                ->whereNumber('book')
+                ->name('books.destroy');
+            Route::patch('/sach/{book}/trang-thai', [BookController::class, 'updateStatus'])
+                ->whereNumber('book')
+                ->name('books.status.update');
+
+            Route::post('/sach/{book}/hinh-anh', [BookController::class, 'storeImage'])
+                ->whereNumber('book')
+                ->name('books.images.store');
+            Route::patch('/sach/{book}/hinh-anh/{image}/anh-bia', [BookController::class, 'setPrimaryImage'])
+                ->whereNumber(['book', 'image'])
+                ->name('books.images.primary');
+            Route::delete('/sach/{book}/hinh-anh/{image}', [BookController::class, 'destroyImage'])
+                ->whereNumber(['book', 'image'])
+                ->name('books.images.destroy');
+
+            Route::post('/sach/{book}/phien-ban', [BookController::class, 'storeEdition'])
+                ->whereNumber('book')
+                ->name('books.editions.store');
+            Route::patch('/sach/{book}/phien-ban/{edition}', [BookController::class, 'updateEdition'])
+                ->whereNumber(['book', 'edition'])
+                ->name('books.editions.update');
+            Route::delete('/sach/{book}/phien-ban/{edition}', [BookController::class, 'destroyEdition'])
+                ->whereNumber(['book', 'edition'])
+                ->name('books.editions.destroy');
+
+            // Quản trị Bộ sưu tập Sách thông minh (Thủ công, Theo quy tắc, Đề xuất AI cần phê duyệt)
+            Route::get('/bo-suu-tap', [BookCollectionController::class, 'index'])
+                ->name('collections.index');
+            Route::get('/bo-suu-tap/tao-moi', [BookCollectionController::class, 'create'])
+                ->name('collections.create');
+            Route::post('/bo-suu-tap', [BookCollectionController::class, 'store'])
+                ->name('collections.store');
+            Route::get('/bo-suu-tap/{collection}', [BookCollectionController::class, 'show'])
+                ->whereNumber('collection')
+                ->name('collections.show');
+            Route::get('/bo-suu-tap/{collection}/chinh-sua', [BookCollectionController::class, 'edit'])
+                ->whereNumber('collection')
+                ->name('collections.edit');
+            Route::put('/bo-suu-tap/{collection}', [BookCollectionController::class, 'update'])
+                ->whereNumber('collection')
+                ->name('collections.update');
+            Route::delete('/bo-suu-tap/{collection}', [BookCollectionController::class, 'destroy'])
+                ->whereNumber('collection')
+                ->name('collections.destroy');
+            Route::patch('/bo-suu-tap/{collection}/trang-thai', [BookCollectionController::class, 'updateStatus'])
+                ->whereNumber('collection')
+                ->name('collections.status.update');
+            Route::post('/bo-suu-tap/{collection}/sach', [BookCollectionController::class, 'addItem'])
+                ->whereNumber('collection')
+                ->name('collections.items.store');
+            Route::delete('/bo-suu-tap/{collection}/sach/{book}', [BookCollectionController::class, 'removeItem'])
+                ->whereNumber(['collection', 'book'])
+                ->name('collections.items.destroy');
+            Route::post('/bo-suu-tap/{collection}/sach/{book}/ghim', [BookCollectionController::class, 'togglePin'])
+                ->whereNumber(['collection', 'book'])
+                ->name('collections.items.pin');
+            Route::post('/bo-suu-tap/{collection}/sach/{book}/loai-tru', [BookCollectionController::class, 'toggleExclude'])
+                ->whereNumber(['collection', 'book'])
+                ->name('collections.items.exclude');
+            Route::post('/bo-suu-tap/{collection}/sap-xep', [BookCollectionController::class, 'reorderItems'])
+                ->whereNumber('collection')
+                ->name('collections.items.reorder');
+            Route::post('/bo-suu-tap/{collection}/lam-moi', [BookCollectionController::class, 'refresh'])
+                ->whereNumber('collection')
+                ->name('collections.refresh');
+            Route::post('/bo-suu-tap/{collection}/de-xuat-ai', [BookCollectionController::class, 'aiPropose'])
+                ->whereNumber('collection')
+                ->name('collections.ai-propose');
+            Route::post('/bo-suu-tap/{collection}/de-xuat/{proposal}/phe-duyet', [BookCollectionController::class, 'approveProposal'])
+                ->whereNumber(['collection', 'proposal'])
+                ->name('collections.proposals.approve');
+            Route::post('/bo-suu-tap/{collection}/de-xuat/{proposal}/tu-choi', [BookCollectionController::class, 'rejectProposal'])
+                ->whereNumber(['collection', 'proposal'])
+                ->name('collections.proposals.reject');
+        });
     });

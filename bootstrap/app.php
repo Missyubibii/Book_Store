@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureAccountIsActive;
+use App\Http\Middleware\EnsureDeveloperToolsEnabled;
 use App\Http\Middleware\EnsureEffectiveSuperAdmin;
 use App\Http\Middleware\EnsureEligibleForPasswordOnboarding;
 use App\Http\Middleware\EnsureStaffAccessIsActive;
@@ -22,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'staff.onboarding' => EnsureEligibleForPasswordOnboarding::class,
             'branch.context' => ResolveBranchContext::class,
             'super_admin.effective' => EnsureEffectiveSuperAdmin::class,
+            'dev.tools' => EnsureDeveloperToolsEnabled::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

@@ -166,10 +166,26 @@ class Stage01B2EnumsAndConfigTest extends TestCase
             'super_admin_bootstrapped',
             'branch_created',
             'branch_updated',
+            'book_created',
+            'book_updated',
+            'book_status_changed',
+            'book_deleted',
+            'book_edition_created',
+            'book_edition_updated',
+            'book_edition_deleted',
+            'book_media_updated',
+            'catalog_taxonomy_changed',
+            'collection_created',
+            'collection_updated',
+            'collection_status_changed',
+            'collection_deleted',
+            'collection_items_updated',
+            'collection_proposal_generated',
+            'collection_proposal_reviewed',
         ];
 
         $this->assertSame($expectedValues, AuditAction::values());
-        $this->assertCount(18, AuditAction::cases());
+        $this->assertCount(34, AuditAction::cases());
 
         foreach (AuditAction::cases() as $case) {
             $label = $case->label();
