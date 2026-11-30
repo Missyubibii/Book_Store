@@ -388,6 +388,60 @@ All current and future Book_Store modules MUST adhere to these owner-approved, s
 - **Traceable Workflows**: Maintain concise entry-point, next-step, output, and invariant flow comments on routes, controllers, services, and key views/scripts.
 - **Clean Comments**: Never embed stage numbers, prompt identifiers, or speculative plans in source-code comments. Keep documentation synchronized with the actual implementation.
 
+## 16. E-Commerce Order, COD Payment, Atomic Inventory & Audit Invariants
+
+All checkout, order lifecycle, COD payment, and printed-book stock operations MUST enforce these invariants:
+
+### Canonical E-Commerce Enums & Pricing
+- **Canonical Enums (`app/Enums/`)**: `OrderStatus`, `PaymentMethod`, `PaymentStatus`, `FulfillmentMethod`, `InventoryMovementType`, and `AuditAction` (`order_created`, `order_confirmed`, `order_status_changed`, `order_cancelled`, `payment_confirmed`, `payment_status_changed`, `inventory_adjusted`) with Vietnamese labels in `lang/vi/enums.php`.
+- **Server-Side Integer VNĐ Calculation**: Subtotal, shipping fee (`config('bookstore.checkout.*')`), discount, and grand total MUST be computed strictly server-side from live database `BookEdition` records. Client-submitted prices, totals, or shipping amounts are ignored.
+- **Immutable Order Snapshots**: `order_items` store immutable snapshots (`book_title_snapshot`, `edition_label_snapshot`, `format_snapshot`, `sku_snapshot`, `isbn_snapshot`, `cover_path_snapshot`, `unit_price_vnd`, `line_total_vnd`) so subsequent catalog edits or unpublishing never corrupt historical orders.
+
+### Idempotency, Atomic SQLite Inventory & Cancellation Safety
+- **Duplicate-Submission Idempotency**: `OrderService::placeOrder()` enforces unique `(user_id, idempotency_key)` idempotency so repeated submissions return the existing order without creating duplicates or deducting stock twice.
+- **Guarded Atomic Stock Deduction (`OrderInventoryService`)**: Printed-book stock deduction executes inside a database transaction via guarded atomic decrement (`WHERE id = ? AND stock_quantity >= ?`), records an `InventoryMovement` (`order_deduction`), and stamps `orders.stock_deducted_at`. Overselling is rejected atomically and never produces negative stock. eBooks never deduct physical stock.
+- **Exact-Once Stock Restoration**: Customer or admin cancellation restores printed stock at most once using an atomic claim (`WHERE stock_deducted_at IS NOT NULL AND stock_restored_at IS NULL`), records `order_cancellation_restore`, and cancels unpaid payments.
+
+### COD Payment Separation, Lifecycle Integrity & Audit Privacy
+- **Distinct Payment vs Fulfillment State**: New COD orders start as `status = pending_confirmation` and `payment_status = unpaid`. Confirming COD payment (`OrderPaymentService::confirmCodCollection()`) is idempotent, verifies exact VNĐ amount match, never touches inventory, and only writes `AuditAction::PaymentConfirmed` on the first transition to `paid`.
+- **Completion Gate**: Transitioning an order from `delivered` to `completed` is rejected unless `payment_status === PaymentStatus::Paid`.
+- **Honest Commercial KPIs**: Admin dashboard and order metrics distinguish Gross Order Value (excluding cancelled), Unpaid COD Value, Confirmed Collected Revenue (`payment_status = paid`), and Cancelled Value—never counting unpaid COD as collected revenue.
+- **Privacy & Notification Resilience**: Order `AuditLog` payloads MUST NEVER store full shipping addresses, passwords, or secrets. Customer email notifications (`OrderPlacedNotification`, `OrderStatusUpdatedNotification`) are dispatched post-commit inside `try/catch` so mail transport failures never roll back committed orders or stock changes.
+
+### Administrative Inventory Management & Ledger Governance
+- **Global Physical Stock SSOT**: `book_editions.stock_quantity` is the single source of truth for sellable printed-book inventory (`BookFormat::Printed`); eBook editions have no physical stock and MUST be rejected on all stock mutations.
+- **Append-Only Movement Ledger (`inventory_movements`)**: Every stock change (order deduction, cancellation restore, manual receipt, manual issue, stock-count adjustment) MUST be recorded in `inventory_movements` (`InventoryMovementType`) inside the same atomic database transaction as the `book_editions.stock_quantity` update.
+- **Centralized Mutations via `OrderInventoryService`**: Administrative stock operations (`receiveStock`, `issueStock`, `adjustStock`, `bulkReceiveStock`) MUST execute exclusively through `OrderInventoryService` with atomic SQL guards (preventing negative stock and overshooting `MAX_STOCK_QUANTITY`), duplicate-submission idempotency (`idempotency_key`), and centralized `AuditLog` (`AuditAction::InventoryAdjusted`).
+- **No Direct Catalog Overwrite**: Catalog edit forms (`BookCatalogService::buildEditionAttributes()`) MUST NOT directly overwrite `stock_quantity`; stock changes happen only through the dedicated inventory management module (`/quan-tri/kho-hang`, restricted to effective Super Admins) or order lifecycle operations.
+- **Unified Shipping Calculation**: `ShoppingCartService::calculateShippingFeeVnd()` is the single source of truth for shipping fee computation shared by cart previews and `OrderService`.
+
+## 17. Physical Book Commerce, Suppliers (M06), Procurement & FIFO (M07), Central-Hub Warehouse (M08), Invoices, Shipments & COGS Reporting
+
+All supplier, procurement, FIFO lot, multi-branch warehouse transfer, physical-only checkout, commercial invoice, fulfillment/return, and commercial reporting workflows MUST enforce these invariants:
+
+### M06 — Suppliers & Supplier Portal
+- **Strict Stock & Price Separation**: `supplier_offers.declared_available_quantity` NEVER changes Book_Store-owned inventory (`inventory_lots` or `book_editions.stock_quantity`), and `supplier_offers.unit_cost_vnd` NEVER overwrites customer-facing selling prices (`book_editions.price_vnd`).
+- **Strict Supplier Isolation**: Authenticated supplier representatives (`supplier_users`, `is_active = true`) are scoped exclusively to their own supplier's offers and purchase orders via `SupplierPolicy` and `SupplierService`.
+
+### M07 — Procurement & FIFO Inventory Lots
+- **Central Warehouse Receiving Only**: Every `PurchaseOrder` (`purchase_orders`) targets the active `central_warehouse` branch (`BranchType::CentralWarehouse`).
+- **Receipt-Only Stock Creation**: Supplier confirmation (`supplier_confirmed`) NEVER increases Book_Store stock. Only an authorized `GoodsReceipt` (`ProcurementService::receiveGoods()`, idempotent via `idempotency_key`) creates FIFO `InventoryLot` records (`origin_type = procurement`) with exact `unit_cost_vnd` and `acquired_at`, records `InventoryMovement`, and updates the `book_editions.stock_quantity` projection.
+- **Deterministic FIFO Order**: Lot consumption ALWAYS orders by `(acquired_at ASC, id ASC)` and records exact allocations in `order_item_lot_allocations`.
+
+### M08 — Central-Hub Warehouse & Internal Transfers
+- **Central Warehouse Hub Rule**: Direct retail-branch-to-retail-branch transfers are strictly rejected. Moving stock from Retail Branch A to Retail Branch B MUST use linked 2-hop transfers (`Branch A -> Central Warehouse -> Branch B`, linked via `parent_transfer_id`).
+- **Provenance & Cost Preservation**: Internal transfers NEVER create sales revenue. Dispatch deducts source FIFO lots into `in_transit` (`stock_transfer_lot_allocations`); receipt creates destination lots preserving `source_lot_id`, `supplier_id`, `acquired_at`, and `unit_cost_vnd`. Transfers in `in_transit` cannot be silently cancelled.
+- **Opening-Balance Reconciliation**: Unallocated opening-balance lots (`branch_id = null`, `unit_cost_vnd = null`) are excluded from branch-pickup availability until reconciled to a real branch via `WarehouseInventoryService::reconcileUnallocatedLot()`, which preserves `unit_cost_vnd = null` (never fabricating cost).
+
+### Physical-Only Checkout Scope, Invoices, Shipments/Returns & COGS Honesty
+- **Physical-Only Checkout**: Customer cart and checkout reject `BookFormat::Ebook` server-side and in UI with a clear Vietnamese notice while preserving eBook catalog visibility.
+- **Consolidation Guard**: Delivery orders that cannot be fulfilled from a single branch are marked `consolidation_status = pending_consolidation` and blocked from shipping/dispatch until consolidated to a fulfillment branch.
+- **Commercial Invoices (`invoices`)**: Issued idempotently (`INV-YYYYMMDD-XXXX`, `is_internal_commercial_receipt = true`) with immutable snapshots; cancellation is non-destructive (`status = cancelled`). Customer access is strictly owner-scoped via `InvoicePolicy::view`.
+- **Shipments, Failed Delivery & Returns (`shipments`, `order_returns`)**: Marking a shipment `delivery_failed` NEVER restores stock while goods remain in transit. Only receiving a return (`FulfillmentService::receiveReturn()`) restores `sellable_quantity` to original FIFO lots while recording `damaged_quantity` separately without adding it to sellable stock.
+- **COD Reconciliation & Honest FIFO COGS Reporting (`/quan-tri/bao-cao-kinh-doanh`)**: COD reconciliation (`payments.reconciliation_status`) requires `payment_status = paid` and is idempotent. Commercial reports display only persisted data, never count internal transfers as revenue, compute FIFO COGS and gross profit strictly from paid/completed orders where `has_unknown_cost = false`, and explicitly separate orders with unknown acquisition cost (`has_unknown_cost = true`) so unknown cost NEVER inflates profit as zero-cost margin.
+
+
+
 
 
 

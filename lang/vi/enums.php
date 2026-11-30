@@ -91,6 +91,29 @@ return [
         'collection_items_updated' => 'Cập nhật danh sách sách trong bộ sưu tập',
         'collection_proposal_generated' => 'Tạo đề xuất bộ sưu tập sách',
         'collection_proposal_reviewed' => 'Phê duyệt / từ chối đề xuất bộ sưu tập sách',
+        'order_created' => 'Tạo đơn hàng mới',
+        'order_confirmed' => 'Xác nhận đơn hàng',
+        'order_status_changed' => 'Cập nhật trạng thái đơn hàng',
+        'order_cancelled' => 'Hủy đơn hàng',
+        'payment_confirmed' => 'Xác nhận thu tiền thanh toán COD',
+        'payment_status_changed' => 'Cập nhật trạng thái thanh toán',
+        'inventory_adjusted' => 'Điều chỉnh tồn kho sách in',
+        'supplier_created' => 'Tạo hồ sơ nhà cung cấp mới',
+        'supplier_updated' => 'Cập nhật hồ sơ nhà cung cấp',
+        'supplier_offer_updated' => 'Cập nhật báo giá & tồn khai báo nhà cung cấp',
+        'purchase_order_created' => 'Tạo đơn đặt mua hàng (PO)',
+        'purchase_order_confirmed' => 'Nhà cung cấp xác nhận đơn đặt mua',
+        'goods_received' => 'Nhập kho theo đơn đặt mua (tạo lô FIFO)',
+        'stock_transfer_created' => 'Tạo phiếu điều chuyển tồn kho nội bộ',
+        'stock_transfer_dispatched' => 'Xuất kho điều chuyển nội bộ',
+        'stock_transfer_received' => 'Nhận hàng điều chuyển nội bộ vào kho đích',
+        'stock_transfer_cancelled' => 'Hủy phiếu điều chuyển tồn kho nội bộ',
+        'invoice_issued' => 'Phát hành hóa đơn thương mại nội bộ',
+        'invoice_cancelled' => 'Hủy hóa đơn thương mại nội bộ',
+        'shipment_dispatched' => 'Bàn giao vận đơn cho đơn vị vận chuyển',
+        'shipment_delivered' => 'Xác nhận vận đơn đã giao thành công',
+        'return_received' => 'Tiếp nhận hàng hoàn trả về kho',
+        'cod_reconciled' => 'Đối soát giao dịch thu hộ COD',
     ],
 
     'book_status' => [
@@ -135,6 +158,94 @@ return [
         'pending' => 'Chờ phê duyệt',
         'approved' => 'Đã phê duyệt',
         'rejected' => 'Đã từ chối',
+    ],
+
+    'order_status' => [
+        'pending_confirmation' => 'Chờ xác nhận',
+        'confirmed' => 'Đã xác nhận',
+        'processing' => 'Đang chuẩn bị hàng',
+        'shipping' => 'Đang giao hàng',
+        'delivered' => 'Đã giao hàng',
+        'completed' => 'Hoàn tất',
+        'cancelled' => 'Đã hủy',
+        'delivery_failed' => 'Giao hàng thất bại',
+    ],
+
+    'payment_method' => [
+        'cod' => 'Thanh toán khi nhận hàng (COD)',
+    ],
+
+    'payment_status' => [
+        'unpaid' => 'Chưa thanh toán',
+        'paid' => 'Đã thanh toán',
+        'failed' => 'Thanh toán thất bại',
+        'cancelled' => 'Đã hủy',
+        'refunded' => 'Đã hoàn tiền',
+    ],
+
+    'fulfillment_method' => [
+        'standard_delivery' => 'Giao hàng tận nơi',
+        'branch_pickup' => 'Nhận tại chi nhánh Book_Store',
+    ],
+
+    'inventory_movement_type' => [
+        'order_deduction' => 'Trừ kho khi đặt hàng',
+        'order_cancellation_restore' => 'Hoàn kho khi hủy đơn',
+        'manual_receipt' => 'Nhập kho thủ công',
+        'manual_issue' => 'Xuất kho thủ công',
+        'manual_adjustment' => 'Điều chỉnh tồn kho thủ công',
+    ],
+
+    'supplier_status' => [
+        'active' => 'Đang hợp tác',
+        'inactive' => 'Tạm ngừng hợp tác',
+    ],
+
+    'purchase_order_status' => [
+        'draft' => 'Bản nháp',
+        'submitted' => 'Đã gửi nhà cung cấp',
+        'supplier_confirmed' => 'Nhà cung cấp đã xác nhận',
+        'partially_received' => 'Đã nhận một phần',
+        'received' => 'Đã nhận đủ hàng',
+        'cancelled' => 'Đã hủy',
+    ],
+
+    'inventory_lot_origin' => [
+        'procurement' => 'Nhập từ đơn mua hàng',
+        'transfer' => 'Điều chuyển nội bộ',
+        'opening_balance_unallocated' => 'Tồn đầu kỳ chưa phân bổ kho',
+        'manual_receipt' => 'Nhập kho thủ công',
+        'return_restock' => 'Nhập hoàn trả hàng bán',
+    ],
+
+    'stock_transfer_status' => [
+        'draft' => 'Bản nháp',
+        'approved' => 'Đã duyệt',
+        'in_transit' => 'Đang vận chuyển',
+        'received' => 'Đã nhận đủ',
+        'cancelled' => 'Đã hủy',
+    ],
+
+    'invoice_status' => [
+        'issued' => 'Đã phát hành',
+        'cancelled' => 'Đã hủy',
+        'corrected' => 'Đã điều chỉnh',
+    ],
+
+    'shipment_status' => [
+        'preparing' => 'Đang chuẩn bị vận đơn',
+        'dispatched' => 'Đã bàn giao vận chuyển',
+        'in_transit' => 'Đang vận chuyển',
+        'delivered' => 'Đã giao thành công',
+        'delivery_failed' => 'Giao hàng thất bại',
+        'return_in_transit' => 'Đang hoàn trả về kho',
+        'returned' => 'Đã hoàn về kho',
+    ],
+
+    'order_return_status' => [
+        'pending' => 'Chờ tiếp nhận hoàn kho',
+        'received' => 'Đã tiếp nhận hoàn kho',
+        'closed' => 'Đã đóng phiếu hoàn',
     ],
 
 ];

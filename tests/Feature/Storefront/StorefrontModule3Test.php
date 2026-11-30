@@ -344,7 +344,7 @@ class StorefrontModule3Test extends TestCase
         $ebookDetail = $this->get(route('storefront.books.show', $this->englishEbookWork->slug));
         $ebookDetail->assertOk();
         $ebookDetail->assertSeeText('Clean Code');
-        $ebookDetail->assertSeeText('Cấp quyền đọc theo tài khoản');
+        $ebookDetail->assertSeeText('Tạm hoãn mở bán eBook');
         $ebookDetail->assertDontSee('clean-code-full.epub', false);
         $ebookDetail->assertDontSee('private/ebooks', false);
 
@@ -438,26 +438,26 @@ class StorefrontModule3Test extends TestCase
             'quantity' => 1,
         ])->assertSessionHas('error');
 
-        // 4. Thêm phiên bản eBook -> số lượng tự giới hạn ở 1 bản quyền (240.000 ₫)
+        // 4. Từ chối thêm phiên bản eBook vào giỏ hàng theo chính sách thương mại sách in hiện hành
         $this->post(route('storefront.cart.store'), [
             'book_edition_id' => $this->ebookEdition->id,
             'quantity' => 3,
-        ])->assertSessionHas('success');
+        ])->assertSessionHas('error');
 
-        // Tổng cộng lúc này: 345.000 ₫ + 240.000 ₫ = 585.000 ₫
+        // Tổng cộng lúc này chỉ gồm 3 cuốn sách in: 345.000 ₫
         $this->get(route('storefront.cart.index'))
             ->assertOk()
-            ->assertSeeText('585.000 ₫')
-            ->assertSeeText('4 sản phẩm');
+            ->assertSeeText('345.000 ₫')
+            ->assertSeeText('3 sản phẩm');
 
-        // 5. Cập nhật số lượng bản in về 2 cuốn (230.000 ₫ + 240.000 ₫ = 470.000 ₫)
+        // 5. Cập nhật số lượng bản in về 2 cuốn (230.000 ₫)
         $this->patch(route('storefront.cart.update', $this->printedInStockEdition), [
             'quantity' => 2,
         ])->assertRedirect(route('storefront.cart.index'));
 
         $this->get(route('storefront.cart.index'))
             ->assertOk()
-            ->assertSeeText('470.000 ₫');
+            ->assertSeeText('230.000 ₫');
 
         // 6. Tái xác thực máy chủ (Server-Side Revalidation):
         // Giả sử quản trị viên cập nhật giá bản in trong CSDL lên 120.000 ₫ và tồn kho giảm còn 1 cuốn
@@ -466,20 +466,25 @@ class StorefrontModule3Test extends TestCase
             'stock_quantity' => 1,
         ]);
 
-        // Khi tải lại giỏ hàng: số lượng tự giảm về 1 cuốn, giá lấy theo giá mới 120.000 ₫ (tổng 120.000 + 240.000 = 360.000 ₫)
+        // Khi tải lại giỏ hàng: số lượng tự giảm về 1 cuốn, giá lấy theo giá mới 120.000 ₫
         $revalidatedView = $this->get(route('storefront.cart.index'));
         $revalidatedView->assertOk();
         $revalidatedView->assertSeeText('đã được điều chỉnh về mức khả dụng tối đa (1)');
-        $revalidatedView->assertSeeText('360.000 ₫');
+        $revalidatedView->assertSeeText('120.000 ₫');
 
         // 7. Xóa từng dòng và Làm trống giỏ hàng
-        $this->delete(route('storefront.cart.destroy', $this->ebookEdition))
+        $this->delete(route('storefront.cart.destroy', $this->printedInStockEdition))
             ->assertRedirect(route('storefront.cart.index'));
 
         $this->get(route('storefront.cart.index'))
             ->assertOk()
-            ->assertDontSeeText('Clean Code')
-            ->assertSeeText('120.000 ₫');
+            ->assertSeeText('Giỏ hàng hiện đang trống');
+
+        // Thêm lại 1 cuốn rồi kiểm tra làm trống toàn bộ giỏ hàng
+        $this->post(route('storefront.cart.store'), [
+            'book_edition_id' => $this->printedInStockEdition->id,
+            'quantity' => 1,
+        ])->assertSessionHas('success');
 
         $this->delete(route('storefront.cart.clear'))
             ->assertRedirect(route('storefront.cart.index'));

@@ -25,4 +25,8 @@ yarn-error.log
 /.agents
 AGENT.md
 /.agent
+/tools/book_importer/.venv
+/tools/book_importer/**/__pycache__
+/storage/app/catalog_imports
+
 

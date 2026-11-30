@@ -573,28 +573,48 @@ class BookCatalogService
 
     /**
      * Chuyển đổi trạng thái phát hành của tác phẩm kèm kiểm tra điều kiện có phiên bản đang bán.
+     *
+     * Tính lũy đẳng: nếu sách đã ở đúng trạng thái đích thì trả về ngay và không ghi trùng `AuditLog`.
+     *
+     * @param  array<string, mixed>  $auditContext
      */
-    public function updateBookStatus(User $actor, Book $book, BookStatus $newStatus): Book
-    {
+    public function updateBookStatus(
+        User $actor,
+        Book $book,
+        BookStatus $newStatus,
+        ?string $reason = null,
+        array $auditContext = [],
+    ): Book {
+        $currentStatus = $book->status instanceof BookStatus
+            ? $book->status
+            : (BookStatus::tryFrom((string) $book->status) ?? BookStatus::Draft);
+
+        if ($currentStatus === $newStatus) {
+            return $book;
+        }
+
         if ($newStatus === BookStatus::Published) {
             $hasActiveEdition = $book->editions()
                 ->where('status', EditionStatus::Active->value)
+                ->where('price_vnd', '>', 0)
                 ->exists();
 
             if (! $hasActiveEdition) {
-                throw new DomainInvariantException('Không thể phát hành tác phẩm khi chưa có ít nhất một phiên bản đang bán (Đang bán).', 'catalog.book_publish_requires_active_edition');
+                throw new DomainInvariantException('Không thể phát hành tác phẩm khi chưa có ít nhất một phiên bản đang bán (Đang bán) kèm giá bán hợp lệ.', 'catalog.book_publish_requires_active_edition');
             }
         }
 
-        return DB::transaction(function () use ($actor, $book, $newStatus): Book {
-            $oldStatus = $book->status instanceof BookStatus
-                ? $book->status
-                : (BookStatus::tryFrom((string) $book->status) ?? BookStatus::Draft);
-
+        return DB::transaction(function () use ($actor, $book, $newStatus, $currentStatus, $reason, $auditContext): Book {
             $book->update([
                 'status' => $newStatus->value,
                 'updated_by' => $actor->id,
             ]);
+
+            $safeContext = array_filter(
+                $auditContext,
+                static fn ($key): bool => ! preg_match('/password|secret|token|api_key/i', (string) $key),
+                ARRAY_FILTER_USE_KEY,
+            );
 
             $this->recordAuditLog(
                 action: AuditAction::BookStatusChanged,
@@ -602,15 +622,15 @@ class BookCatalogService
                 subjectId: $book->id,
                 oldValues: [
                     'title' => $book->title,
-                    'status' => $oldStatus->value,
-                    'status_label' => $oldStatus->label(),
+                    'status' => $currentStatus->value,
+                    'status_label' => $currentStatus->label(),
                 ],
-                newValues: [
+                newValues: array_merge([
                     'title' => $book->title,
                     'status' => $newStatus->value,
                     'status_label' => $newStatus->label(),
-                ],
-                reason: "Chuyển trạng thái phát hành sách \"{$book->title}\" từ {$oldStatus->label()} sang {$newStatus->label()}",
+                ], $safeContext),
+                reason: $reason ?: "Chuyển trạng thái phát hành sách \"{$book->title}\" từ {$currentStatus->label()} sang {$newStatus->label()}",
                 actor: $actor,
             );
 

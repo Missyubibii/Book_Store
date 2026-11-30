@@ -10,9 +10,17 @@ use App\Http\Controllers\Admin\CatalogImportController;
 use App\Http\Controllers\Admin\CatalogStructureController;
 use App\Http\Controllers\Admin\CatalogTaxonomyController;
 use App\Http\Controllers\Admin\CentralWarehouseController;
+use App\Http\Controllers\Admin\CommercialReportController;
 use App\Http\Controllers\Admin\DeveloperToolsController;
+use App\Http\Controllers\Admin\InventoryController;
+use App\Http\Controllers\Admin\InvoiceController as AdminInvoiceController;
+use App\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Admin\PurchaseOrderController;
+use App\Http\Controllers\Admin\ShipmentController as AdminShipmentController;
 use App\Http\Controllers\Admin\StaffApprovalController;
 use App\Http\Controllers\Admin\StaffController;
+use App\Http\Controllers\Admin\SupplierController;
+use App\Http\Controllers\Admin\WarehouseTransferController;
 use App\Http\Controllers\Auth\AccountSecurityController;
 use App\Http\Controllers\Auth\EmailVerificationController;
 use App\Http\Controllers\Auth\GoogleAuthController;
@@ -24,11 +32,15 @@ use App\Http\Controllers\Staff\StaffGoogleOnboardingController;
 use App\Http\Controllers\Storefront\AuthorDiscoveryController;
 use App\Http\Controllers\Storefront\BookCatalogController;
 use App\Http\Controllers\Storefront\BookMediaController;
+use App\Http\Controllers\Storefront\CheckoutController;
 use App\Http\Controllers\Storefront\CollectionDiscoveryController;
+use App\Http\Controllers\Storefront\CustomerInvoiceController;
+use App\Http\Controllers\Storefront\CustomerOrderController;
 use App\Http\Controllers\Storefront\HomeController;
 use App\Http\Controllers\Storefront\PublisherDiscoveryController;
 use App\Http\Controllers\Storefront\ShoppingCartController;
 use App\Http\Controllers\Storefront\WishlistController;
+use App\Http\Controllers\Supplier\SupplierPortalController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -135,6 +147,38 @@ Route::middleware(['auth', 'account.active'])->group(function () {
     Route::delete('/yeu-thich/{book}', [WishlistController::class, 'destroy'])
         ->whereNumber('book')
         ->name('storefront.wishlist.destroy');
+
+    // Đặt hàng (Checkout COD) & Lịch sử đơn hàng của khách hàng
+    Route::get('/thanh-toan', [CheckoutController::class, 'index'])
+        ->name('storefront.checkout.index');
+    Route::post('/thanh-toan', [CheckoutController::class, 'store'])
+        ->name('storefront.checkout.store');
+    Route::get('/thanh-toan/xac-nhan/{orderCode}', [CheckoutController::class, 'confirmation'])
+        ->name('storefront.checkout.confirmation');
+
+    Route::get('/don-hang', [CustomerOrderController::class, 'index'])
+        ->name('storefront.orders.index');
+    Route::get('/don-hang/{orderCode}', [CustomerOrderController::class, 'show'])
+        ->name('storefront.orders.show');
+    Route::post('/don-hang/{orderCode}/huy', [CustomerOrderController::class, 'cancel'])
+        ->name('storefront.orders.cancel');
+
+    // Hóa đơn thương mại nội bộ của khách hàng (bảo vệ bởi InvoicePolicy::view)
+    Route::get('/hoa-don/{invoiceNumber}', [CustomerInvoiceController::class, 'show'])
+        ->name('storefront.invoices.show');
+
+    // Cổng Nhà cung cấp (cách ly dữ liệu nghiêm ngặt theo `supplier_users`)
+    Route::prefix('nha-cung-cap')
+        ->name('supplier.portal.')
+        ->group(function () {
+            Route::get('/', [SupplierPortalController::class, 'index'])
+                ->name('index');
+            Route::post('/bao-gia', [SupplierPortalController::class, 'updateOffer'])
+                ->name('offers.update');
+            Route::post('/don-nhap-hang/{purchaseOrder}/xac-nhan', [SupplierPortalController::class, 'confirmPurchaseOrder'])
+                ->whereNumber('purchaseOrder')
+                ->name('purchase-orders.confirm');
+        });
 });
 
 // Liên kết tài khoản Google Doanh nghiệp có chữ ký số bảo mật cho nhân sự (Corporate Google Onboarding)
@@ -357,6 +401,8 @@ Route::middleware(['auth', 'account.active', 'staff.active'])
 
             Route::get('/sach', [BookController::class, 'index'])
                 ->name('books.index');
+            Route::post('/sach/phat-hanh-hang-loat', [BookController::class, 'bulkPublish'])
+                ->name('books.bulk-publish');
             Route::get('/sach/tao-moi', [BookController::class, 'create'])
                 ->name('books.create');
             Route::post('/sach', [BookController::class, 'store'])
@@ -447,4 +493,165 @@ Route::middleware(['auth', 'account.active', 'staff.active'])
                 ->whereNumber(['collection', 'proposal'])
                 ->name('collections.proposals.reject');
         });
+
+        // Quản trị Đơn hàng & Xác nhận thu tiền thanh toán COD (phân quyền theo chi nhánh qua OrderPolicy & AuthorizationService)
+        Route::get('/don-hang', [AdminOrderController::class, 'index'])
+            ->name('orders.index');
+        Route::get('/don-hang/{order}', [AdminOrderController::class, 'show'])
+            ->whereNumber('order')
+            ->name('orders.show');
+        Route::post('/don-hang/{order}/xac-nhan', [AdminOrderController::class, 'confirm'])
+            ->whereNumber('order')
+            ->name('orders.confirm');
+        Route::post('/don-hang/{order}/xu-ly', [AdminOrderController::class, 'process'])
+            ->whereNumber('order')
+            ->name('orders.process');
+        Route::post('/don-hang/{order}/giao-hang', [AdminOrderController::class, 'ship'])
+            ->whereNumber('order')
+            ->name('orders.ship');
+        Route::post('/don-hang/{order}/da-giao', [AdminOrderController::class, 'deliver'])
+            ->whereNumber('order')
+            ->name('orders.deliver');
+        Route::post('/don-hang/{order}/giao-that-bai', [AdminOrderController::class, 'deliveryFailed'])
+            ->whereNumber('order')
+            ->name('orders.delivery-failed');
+        Route::post('/don-hang/{order}/hoan-tat', [AdminOrderController::class, 'complete'])
+            ->whereNumber('order')
+            ->name('orders.complete');
+        Route::post('/don-hang/{order}/huy', [AdminOrderController::class, 'cancel'])
+            ->whereNumber('order')
+            ->name('orders.cancel');
+        Route::post('/don-hang/{order}/xac-nhan-cod', [AdminOrderController::class, 'confirmCod'])
+            ->whereNumber('order')
+            ->name('orders.confirm-cod');
+        Route::post('/don-hang/{order}/doi-soat-cod', [AdminOrderController::class, 'reconcileCod'])
+            ->whereNumber('order')
+            ->name('orders.reconcile-cod');
+        Route::post('/don-hang/{order}/xac-nhan-gom-hang', [AdminOrderController::class, 'markConsolidated'])
+            ->whereNumber('order')
+            ->name('orders.mark-consolidated');
+
+        // Quản trị Nhà cung cấp (M06 — Super Admin & Quản lý Kho trung tâm qua SupplierPolicy)
+        Route::get('/nha-cung-cap', [SupplierController::class, 'index'])
+            ->name('suppliers.index');
+        Route::get('/nha-cung-cap/tao-moi', [SupplierController::class, 'create'])
+            ->name('suppliers.create');
+        Route::post('/nha-cung-cap', [SupplierController::class, 'store'])
+            ->name('suppliers.store');
+        Route::get('/nha-cung-cap/{supplier}', [SupplierController::class, 'show'])
+            ->whereNumber('supplier')
+            ->name('suppliers.show');
+        Route::patch('/nha-cung-cap/{supplier}', [SupplierController::class, 'update'])
+            ->whereNumber('supplier')
+            ->name('suppliers.update');
+        Route::post('/nha-cung-cap/{supplier}/bao-gia', [SupplierController::class, 'upsertOffer'])
+            ->whereNumber('supplier')
+            ->name('suppliers.offers.upsert');
+        Route::post('/nha-cung-cap/{supplier}/lien-ket-tai-khoan', [SupplierController::class, 'linkUser'])
+            ->whereNumber('supplier')
+            ->name('suppliers.users.link');
+        Route::delete('/nha-cung-cap/{supplier}/lien-ket-tai-khoan/{user}', [SupplierController::class, 'unlinkUser'])
+            ->whereNumber(['supplier', 'user'])
+            ->name('suppliers.users.unlink');
+
+        // Quản trị Đơn đặt mua hàng & Phiếu nhập kho FIFO (M07 — Super Admin & Quản lý Kho trung tâm qua SupplierPolicy)
+        Route::get('/nhap-hang', [PurchaseOrderController::class, 'index'])
+            ->name('procurement.index');
+        Route::get('/nhap-hang/tao-moi', [PurchaseOrderController::class, 'create'])
+            ->name('procurement.create');
+        Route::post('/nhap-hang', [PurchaseOrderController::class, 'store'])
+            ->name('procurement.store');
+        Route::get('/nhap-hang/{purchaseOrder}', [PurchaseOrderController::class, 'show'])
+            ->whereNumber('purchaseOrder')
+            ->name('procurement.show');
+        Route::post('/nhap-hang/{purchaseOrder}/gui', [PurchaseOrderController::class, 'submit'])
+            ->whereNumber('purchaseOrder')
+            ->name('procurement.submit');
+        Route::post('/nhap-hang/{purchaseOrder}/nhap-kho', [PurchaseOrderController::class, 'receive'])
+            ->whereNumber('purchaseOrder')
+            ->name('procurement.receive');
+        Route::post('/nhap-hang/{purchaseOrder}/huy', [PurchaseOrderController::class, 'cancel'])
+            ->whereNumber('purchaseOrder')
+            ->name('procurement.cancel');
+
+        // Quản trị Điều chuyển tồn kho nội bộ qua Kho trung tâm (M08)
+        Route::get('/dieu-chuyen', [WarehouseTransferController::class, 'index'])
+            ->name('transfers.index');
+        Route::get('/dieu-chuyen/tao-moi', [WarehouseTransferController::class, 'create'])
+            ->name('transfers.create');
+        Route::post('/dieu-chuyen', [WarehouseTransferController::class, 'store'])
+            ->name('transfers.store');
+        Route::post('/dieu-chuyen/lien-chi-nhanh', [WarehouseTransferController::class, 'storeBranchToBranch'])
+            ->name('transfers.store-branch-to-branch');
+        Route::get('/dieu-chuyen/{transfer}', [WarehouseTransferController::class, 'show'])
+            ->whereNumber('transfer')
+            ->name('transfers.show');
+        Route::post('/dieu-chuyen/{transfer}/phe-duyet', [WarehouseTransferController::class, 'approve'])
+            ->whereNumber('transfer')
+            ->name('transfers.approve');
+        Route::post('/dieu-chuyen/{transfer}/xuat-kho', [WarehouseTransferController::class, 'dispatch'])
+            ->whereNumber('transfer')
+            ->name('transfers.dispatch');
+        Route::post('/dieu-chuyen/{transfer}/nhan-hang', [WarehouseTransferController::class, 'receive'])
+            ->whereNumber('transfer')
+            ->name('transfers.receive');
+        Route::post('/dieu-chuyen/{transfer}/huy', [WarehouseTransferController::class, 'cancel'])
+            ->whereNumber('transfer')
+            ->name('transfers.cancel');
+
+        // Quản trị Tồn kho Sách in, Lô FIFO & Sổ cái biến động kho
+        Route::get('/kho-hang', [InventoryController::class, 'index'])
+            ->name('inventory.index');
+        Route::get('/kho-hang/lich-su', [InventoryController::class, 'movements'])
+            ->name('inventory.movements');
+        Route::post('/kho-hang/nhap-hang-loat', [InventoryController::class, 'bulkReceive'])
+            ->name('inventory.bulk-receive');
+        Route::post('/kho-hang/doi-soat-dau-ky/{lot}', [InventoryController::class, 'reconcileOpening'])
+            ->whereNumber('lot')
+            ->name('inventory.reconcile-opening');
+        Route::post('/kho-hang/{edition}/nhap-kho', [InventoryController::class, 'receive'])
+            ->whereNumber('edition')
+            ->name('inventory.receive');
+        Route::post('/kho-hang/{edition}/xuat-kho', [InventoryController::class, 'issue'])
+            ->whereNumber('edition')
+            ->name('inventory.issue');
+        Route::post('/kho-hang/{edition}/dieu-chinh', [InventoryController::class, 'adjust'])
+            ->whereNumber('edition')
+            ->name('inventory.adjust');
+
+        // Quản trị Hóa đơn thương mại nội bộ
+        Route::get('/hoa-don', [AdminInvoiceController::class, 'index'])
+            ->name('invoices.index');
+        Route::get('/hoa-don/{invoice}', [AdminInvoiceController::class, 'show'])
+            ->whereNumber('invoice')
+            ->name('invoices.show');
+        Route::post('/don-hang/{order}/phat-hanh-hoa-don', [AdminInvoiceController::class, 'issue'])
+            ->whereNumber('order')
+            ->name('invoices.issue');
+        Route::post('/hoa-don/{invoice}/huy', [AdminInvoiceController::class, 'cancel'])
+            ->whereNumber('invoice')
+            ->name('invoices.cancel');
+
+        // Quản trị Vận đơn giao hàng & Tiếp nhận hoàn kho
+        Route::get('/van-don', [AdminShipmentController::class, 'index'])
+            ->name('shipments.index');
+        Route::post('/don-hang/{order}/van-don', [AdminShipmentController::class, 'store'])
+            ->whereNumber('order')
+            ->name('shipments.store');
+        Route::post('/van-don/{shipment}/xuat-giao', [AdminShipmentController::class, 'dispatch'])
+            ->whereNumber('shipment')
+            ->name('shipments.dispatch');
+        Route::post('/van-don/{shipment}/da-giao', [AdminShipmentController::class, 'deliver'])
+            ->whereNumber('shipment')
+            ->name('shipments.deliver');
+        Route::post('/van-don/{shipment}/giao-that-bai', [AdminShipmentController::class, 'fail'])
+            ->whereNumber('shipment')
+            ->name('shipments.fail');
+        Route::post('/don-hang/{order}/hoan-hang', [AdminShipmentController::class, 'receiveReturn'])
+            ->whereNumber('order')
+            ->name('shipments.receive-return');
+
+        // Báo cáo kinh doanh, Tồn kho theo chi nhánh & Giá vốn FIFO
+        Route::get('/bao-cao-kinh-doanh', [CommercialReportController::class, 'index'])
+            ->name('reports.commerce');
     });

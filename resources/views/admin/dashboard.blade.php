@@ -201,6 +201,104 @@
         </div>
     </div>
 
+    {{-- ==================== 2.5 COMMERCIAL & COD REVENUE KPIS ==================== --}}
+    @php
+        $commerce = $commercialSummary ?? [
+            'total_orders' => 0,
+            'pending_orders' => 0,
+            'confirmed_orders' => 0,
+            'processing_orders' => 0,
+            'shipping_orders' => 0,
+            'delivered_orders' => 0,
+            'completed_orders' => 0,
+            'cancelled_orders' => 0,
+            'delivery_failed_orders' => 0,
+            'gross_order_value_vnd' => 0,
+            'unpaid_cod_value_vnd' => 0,
+            'collected_revenue_vnd' => 0,
+            'cancelled_value_vnd' => 0,
+        ];
+    @endphp
+    <section class="bs-ad-widget-card mb-6" aria-labelledby="heading-commercial-kpis">
+        <div class="bs-ad-widget-header">
+            <div>
+                <h2 id="heading-commercial-kpis" class="bs-ad-widget-title">Tổng quan Thương mại &amp; Doanh thu COD</h2>
+                <p class="text-xs text-[#6E6E73] mt-0.5">
+                    Số liệu thực tế từ đơn hàng (tách bạch giữa tổng giá trị đơn, COD chưa thu và doanh thu thực thu đã xác nhận).
+                </p>
+            </div>
+            <a href="{{ route('admin.orders.index') }}" class="bs-ad-widget-link">
+                <span>Quản lý đơn hàng</span>
+                <span aria-hidden="true">&rarr;</span>
+            </a>
+        </div>
+
+        <div class="p-4 sm:p-5 space-y-4">
+            <div class="bs-ad-kpi-grid">
+                <div class="bs-ad-kpi-card">
+                    <div class="bs-ad-kpi-head">
+                        <span class="bs-ad-kpi-label">Tổng giá trị đơn hàng</span>
+                    </div>
+                    <div class="bs-ad-kpi-value-row">
+                        <span class="bs-ad-kpi-value text-xl">{{ \App\Support\Formatters::formatVnd($commerce['gross_order_value_vnd']) }}</span>
+                    </div>
+                    <p class="bs-ad-kpi-subtext">{{ number_format($commerce['total_orders']) }} đơn tổng · không tính đơn đã hủy</p>
+                </div>
+
+                <div class="bs-ad-kpi-card">
+                    <div class="bs-ad-kpi-head">
+                        <span class="bs-ad-kpi-label">COD chờ thu tiền</span>
+                    </div>
+                    <div class="bs-ad-kpi-value-row">
+                        <span class="bs-ad-kpi-value text-xl">{{ \App\Support\Formatters::formatVnd($commerce['unpaid_cod_value_vnd']) }}</span>
+                    </div>
+                    <p class="bs-ad-kpi-subtext">Chưa ghi nhận vào doanh thu thực thu</p>
+                </div>
+
+                <div class="bs-ad-kpi-card">
+                    <div class="bs-ad-kpi-head">
+                        <span class="bs-ad-kpi-label">Doanh thu đã thu (COD)</span>
+                    </div>
+                    <div class="bs-ad-kpi-value-row">
+                        <span class="bs-ad-kpi-value text-xl text-[#157F3B]">{{ \App\Support\Formatters::formatVnd($commerce['collected_revenue_vnd']) }}</span>
+                    </div>
+                    <p class="bs-ad-kpi-subtext">{{ number_format($commerce['completed_orders']) }} đơn hoàn tất · đã xác nhận thu tiền</p>
+                </div>
+
+                <div class="bs-ad-kpi-card">
+                    <div class="bs-ad-kpi-head">
+                        <span class="bs-ad-kpi-label">Giá trị đơn đã hủy</span>
+                    </div>
+                    <div class="bs-ad-kpi-value-row">
+                        <span class="bs-ad-kpi-value text-xl text-[#D92D20]">{{ \App\Support\Formatters::formatVnd($commerce['cancelled_value_vnd']) }}</span>
+                    </div>
+                    <p class="bs-ad-kpi-subtext">{{ number_format($commerce['cancelled_orders']) }} đơn hủy · {{ number_format($commerce['delivery_failed_orders']) }} giao thất bại</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 pt-1 text-xs text-[#6E6E73]">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
+                    Chờ xác nhận: <strong>{{ $commerce['pending_orders'] }}</strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
+                    Đã xác nhận: <strong>{{ $commerce['confirmed_orders'] }}</strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
+                    Đang chuẩn bị: <strong>{{ $commerce['processing_orders'] }}</strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
+                    Đang giao: <strong>{{ $commerce['shipping_orders'] }}</strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
+                    Đã giao: <strong>{{ $commerce['delivered_orders'] }}</strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F0FDF4] text-[#157F3B]">
+                    Hoàn tất: <strong>{{ $commerce['completed_orders'] }}</strong>
+                </span>
+            </div>
+        </div>
+    </section>
+
     {{-- ==================== 3. MAIN DASHBOARD COLUMNS (2 COLUMNS) ==================== --}}
     <div class="bs-ad-dash-columns">
         {{-- CỘT TRÁI (~65%): Phê duyệt chờ xử lý & Dòng thời gian hoạt động --}}

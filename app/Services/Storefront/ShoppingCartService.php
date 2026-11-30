@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Storefront;
 
+use App\Enums\BookFormat;
 use App\Enums\BookStatus;
 use App\Enums\EditionStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Models\BookEdition;
+use App\Services\Inventory\WarehouseInventoryService;
 use App\Support\Formatters;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Dịch vụ Giỏ hàng Phiên làm việc (Session-Based Shopping Cart) cho hiệu sách công khai Book_Store.
@@ -129,11 +132,118 @@ class ShoppingCartService
     }
 
     /**
+     * Xóa có chọn lọc một danh sách phiên bản sách đã đặt mua khỏi giỏ hàng, giữ nguyên các mục chưa chọn.
+     *
+     * @param array<int, int|string> $editionIds
+     * @return array<string, mixed>
+     */
+    public function removeEditions(array $editionIds): array
+    {
+        $rawItems = $this->rawSessionItems();
+
+        foreach ($editionIds as $editionId) {
+            $id = (int) $editionId;
+            if ($id > 0) {
+                unset($rawItems[$id]);
+            }
+        }
+
+        if ($rawItems === []) {
+            session()->forget(self::SESSION_KEY);
+        } else {
+            session()->put(self::SESSION_KEY, $rawItems);
+        }
+
+        return $this->getValidatedCart();
+    }
+
+    /**
      * Làm trống toàn bộ giỏ hàng hiện tại.
      */
     public function clear(): void
     {
         session()->forget(self::SESSION_KEY);
+    }
+
+    /**
+     * Tái xác thực giỏ hàng và lọc theo tập phiên bản khách chọn để thanh toán, tính phí vận chuyển nguyên VNĐ.
+     *
+     * @param array<int, int|string>|null $selectedEditionIds
+     * @return array<string, mixed>
+     */
+    public function getValidatedSelection(
+        ?array $selectedEditionIds = null,
+        string $fulfillmentMethod = 'standard_delivery',
+    ): array {
+        $cart = $this->getValidatedCart();
+        $allLines = (array) ($cart['lines'] ?? []);
+
+        $normalizedSelected = [];
+        if ($selectedEditionIds !== null && $selectedEditionIds !== []) {
+            foreach ($selectedEditionIds as $rawId) {
+                $id = (int) $rawId;
+                if ($id > 0) {
+                    $normalizedSelected[$id] = $id;
+                }
+            }
+        }
+
+        $selectedLines = $normalizedSelected === []
+            ? $allLines
+            : array_values(array_filter(
+                $allLines,
+                static fn (array $line): bool => isset($normalizedSelected[(int) $line['edition_id']]),
+            ));
+
+        $subtotalVnd = 0;
+        $totalQuantity = 0;
+        $hasEbook = false;
+        $hasPrinted = false;
+
+        foreach ($selectedLines as $line) {
+            $subtotalVnd += (int) $line['line_subtotal_vnd'];
+            $totalQuantity += (int) $line['quantity'];
+            if (! empty($line['is_ebook'])) {
+                $hasEbook = true;
+            } else {
+                $hasPrinted = true;
+            }
+        }
+
+        $discountVnd = 0;
+        $shippingFeeVnd = self::calculateShippingFeeVnd(
+            $subtotalVnd,
+            $hasPrinted,
+            $fulfillmentMethod,
+        );
+        $grandTotalVnd = max(0, $subtotalVnd - $discountVnd + $shippingFeeVnd);
+        $freeThresholdVnd = $this->freeShippingThresholdVnd();
+
+        return [
+            'lines' => $selectedLines,
+            'selected_edition_ids' => array_map(
+                static fn (array $line): int => (int) $line['edition_id'],
+                $selectedLines,
+            ),
+            'line_count' => count($selectedLines),
+            'total_quantity' => $totalQuantity,
+            'subtotal_vnd' => $subtotalVnd,
+            'discount_vnd' => $discountVnd,
+            'shipping_fee_vnd' => $shippingFeeVnd,
+            'grand_total_vnd' => $grandTotalVnd,
+            'total_vnd' => $subtotalVnd,
+            'free_shipping_threshold_vnd' => $freeThresholdVnd,
+            'fulfillment_method' => $fulfillmentMethod,
+            'formatted_subtotal' => Formatters::formatVnd($subtotalVnd),
+            'formatted_discount' => Formatters::formatVnd($discountVnd),
+            'formatted_shipping_fee' => Formatters::formatVnd($shippingFeeVnd),
+            'formatted_grand_total' => Formatters::formatVnd($grandTotalVnd),
+            'formatted_total' => Formatters::formatVnd($subtotalVnd),
+            'formatted_free_shipping_threshold' => Formatters::formatVnd($freeThresholdVnd),
+            'has_ebook' => $hasEbook,
+            'has_printed' => $hasPrinted,
+            'notices' => (array) ($cart['notices'] ?? []),
+        ];
     }
 
     /**
@@ -209,6 +319,11 @@ class ShoppingCartService
                 continue;
             }
 
+            if ($edition->format === BookFormat::Ebook || $edition->isEbook()) {
+                $notices[] = 'Phiên bản sách điện tử (eBook) đã được tạm gỡ khỏi giỏ hàng vì Book_Store hiện chỉ hỗ trợ đặt mua sách in vật lý.';
+                continue;
+            }
+
             if ($edition->isPrinted() && (int) $edition->stock_quantity <= 0) {
                 $notices[] = "Phiên bản \"{$edition->book->title} — {$edition->edition_label}\" hiện đã hết hàng nên được tạm gỡ khỏi giỏ.";
                 continue;
@@ -272,14 +387,31 @@ class ShoppingCartService
             }
         }
 
+        $discountVnd = 0;
+        $shippingFeeVnd = self::calculateShippingFeeVnd(
+            $subtotalVnd,
+            $hasPrinted,
+            'standard_delivery',
+        );
+        $grandTotalVnd = max(0, $subtotalVnd - $discountVnd + $shippingFeeVnd);
+        $freeThresholdVnd = $this->freeShippingThresholdVnd();
+
         return [
             'lines' => $lines,
             'line_count' => count($lines),
             'total_quantity' => $totalQuantity,
             'subtotal_vnd' => $subtotalVnd,
+            'discount_vnd' => $discountVnd,
+            'shipping_fee_vnd' => $shippingFeeVnd,
+            'grand_total_vnd' => $grandTotalVnd,
             'total_vnd' => $subtotalVnd,
+            'free_shipping_threshold_vnd' => $freeThresholdVnd,
             'formatted_subtotal' => Formatters::formatVnd($subtotalVnd),
+            'formatted_discount' => Formatters::formatVnd($discountVnd),
+            'formatted_shipping_fee' => Formatters::formatVnd($shippingFeeVnd),
+            'formatted_grand_total' => Formatters::formatVnd($grandTotalVnd),
             'formatted_total' => Formatters::formatVnd($subtotalVnd),
+            'formatted_free_shipping_threshold' => Formatters::formatVnd($freeThresholdVnd),
             'has_ebook' => $hasEbook,
             'has_printed' => $hasPrinted,
             'notices' => array_values(array_unique($notices)),
@@ -297,11 +429,11 @@ class ShoppingCartService
     }
 
     /**
-     * Kiểm tra phiên bản sách đủ điều kiện mua công khai.
+     * Kiểm tra phiên bản sách đủ điều kiện mua công khai (chỉ hỗ trợ sách in vật lý trong phạm vi hiện tại).
      *
      * @throws DomainInvariantException
      */
-    private function assertEditionPurchasable(?BookEdition $edition): void
+    private function assertEditionPurchasable(?BookEdition $edition, ?int $branchId = null, int $requiredQty = 1): void
     {
         if (
             $edition === null
@@ -316,6 +448,14 @@ class ShoppingCartService
             );
         }
 
+        if ($edition->format === BookFormat::Ebook || $edition->isEbook()) {
+            throw new DomainInvariantException(
+                'Tính năng mua và giao sách điện tử (eBook) đang tạm hoãn triển khai. Hiện tại Book_Store chỉ hỗ trợ đặt mua sách in vật lý.',
+                'cart.ebook_temporarily_disabled',
+                422,
+            );
+        }
+
         if ($edition->isPrinted() && (int) $edition->stock_quantity <= 0) {
             throw new DomainInvariantException(
                 "Phiên bản sách in \"{$edition->edition_label}\" hiện đang tạm hết hàng (tồn kho = 0).",
@@ -323,6 +463,69 @@ class ShoppingCartService
                 422,
             );
         }
+
+        if ($branchId !== null && $edition->isPrinted()) {
+            $availableAtBranch = $this->getBranchAvailableQuantity($edition->id, $branchId);
+            if ($availableAtBranch !== null && $availableAtBranch < max(1, $requiredQty)) {
+                throw new DomainInvariantException(
+                    "Chi nhánh đã chọn chỉ còn {$availableAtBranch} cuốn khả dụng cho phiên bản \"{$edition->edition_label}\".",
+                    'cart.branch_insufficient_stock',
+                    422,
+                );
+            }
+        }
+    }
+
+    /**
+     * Kiểm tra tồn kho khả dụng tại một chi nhánh cụ thể cho danh sách dòng giỏ hàng (nhận tại quầy).
+     * Tuyệt đối không tính tồn kho chưa phân bổ (`branch_id = null`) hoặc hàng đang điều chuyển.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     *
+     * @throws DomainInvariantException
+     */
+    public function assertBranchPickupAvailability(array $lines, int $branchId): void
+    {
+        if (! Schema::hasTable('inventory_lots') || ! class_exists(WarehouseInventoryService::class)) {
+            return;
+        }
+
+        /** @var WarehouseInventoryService $warehouse */
+        $warehouse = app(WarehouseInventoryService::class);
+
+        foreach ($lines as $line) {
+            $editionId = (int) ($line['edition_id'] ?? $line['book_edition_id'] ?? 0);
+            $quantity = (int) ($line['quantity'] ?? 0);
+            if ($editionId <= 0 || $quantity < 1) {
+                continue;
+            }
+
+            $available = $warehouse->getEditionAvailability($editionId, $branchId);
+            if ($available < $quantity) {
+                $title = (string) ($line['book_title'] ?? "Phiên bản #{$editionId}");
+                throw new DomainInvariantException(
+                    "Chi nhánh nhận hàng đã chọn chỉ còn {$available} cuốn khả dụng cho \"{$title}\" (yêu cầu {$quantity} cuốn).",
+                    'cart.branch_insufficient_stock',
+                    422,
+                );
+            }
+        }
+    }
+
+    /**
+     * Tra cứu số lượng khả dụng tại một chi nhánh cụ thể thông qua `WarehouseInventoryService`.
+     * Trả về `null` nếu bảng `inventory_lots` chưa tồn tại.
+     */
+    public function getBranchAvailableQuantity(int $editionId, int $branchId): ?int
+    {
+        if (! Schema::hasTable('inventory_lots') || ! class_exists(WarehouseInventoryService::class)) {
+            return null;
+        }
+
+        /** @var WarehouseInventoryService $warehouse */
+        $warehouse = app(WarehouseInventoryService::class);
+
+        return $warehouse->getEditionAvailability($editionId, $branchId);
     }
 
     /**
@@ -355,18 +558,55 @@ class ShoppingCartService
     }
 
     /**
+     * Tính phí vận chuyển tiêu chuẩn nguyên VNĐ dựa trên cấu hình hệ thống (nguồn chân lý duy nhất cho giỏ hàng & đơn hàng).
+     * - Nhận tại chi nhánh (`branch_pickup`) hoặc đơn không có sách in (`!$hasPrinted`): 0 ₫.
+     * - Khi `free_shipping_threshold_vnd > 0` và tạm tính >= ngưỡng miễn phí vận chuyển: 0 ₫.
+     */
+    public static function calculateShippingFeeVnd(
+        int $subtotalVnd,
+        bool $hasPrinted,
+        string $fulfillmentMethod = 'standard_delivery',
+    ): int {
+        if ($fulfillmentMethod === 'branch_pickup' || ! $hasPrinted) {
+            return 0;
+        }
+
+        $freeThreshold = max(0, (int) config('bookstore.checkout.free_shipping_threshold_vnd', 300000));
+        if ($freeThreshold > 0 && $subtotalVnd >= $freeThreshold) {
+            return 0;
+        }
+
+        return max(0, (int) config('bookstore.checkout.standard_shipping_fee_vnd', 30000));
+    }
+
+    private function freeShippingThresholdVnd(): int
+    {
+        return max(0, (int) config('bookstore.checkout.free_shipping_threshold_vnd', 300000));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function emptyCartPayload(): array
     {
+        $freeThresholdVnd = $this->freeShippingThresholdVnd();
+
         return [
             'lines' => [],
             'line_count' => 0,
             'total_quantity' => 0,
             'subtotal_vnd' => 0,
+            'discount_vnd' => 0,
+            'shipping_fee_vnd' => 0,
+            'grand_total_vnd' => 0,
             'total_vnd' => 0,
+            'free_shipping_threshold_vnd' => $freeThresholdVnd,
             'formatted_subtotal' => Formatters::formatVnd(0),
+            'formatted_discount' => Formatters::formatVnd(0),
+            'formatted_shipping_fee' => Formatters::formatVnd(0),
+            'formatted_grand_total' => Formatters::formatVnd(0),
             'formatted_total' => Formatters::formatVnd(0),
+            'formatted_free_shipping_threshold' => Formatters::formatVnd($freeThresholdVnd),
             'has_ebook' => false,
             'has_printed' => false,
             'notices' => [],

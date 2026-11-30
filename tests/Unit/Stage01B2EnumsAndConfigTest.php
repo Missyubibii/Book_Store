@@ -182,10 +182,33 @@ class Stage01B2EnumsAndConfigTest extends TestCase
             'collection_items_updated',
             'collection_proposal_generated',
             'collection_proposal_reviewed',
+            'order_created',
+            'order_confirmed',
+            'order_status_changed',
+            'order_cancelled',
+            'payment_confirmed',
+            'payment_status_changed',
+            'inventory_adjusted',
+            'supplier_created',
+            'supplier_updated',
+            'supplier_offer_updated',
+            'purchase_order_created',
+            'purchase_order_confirmed',
+            'goods_received',
+            'stock_transfer_created',
+            'stock_transfer_dispatched',
+            'stock_transfer_received',
+            'stock_transfer_cancelled',
+            'invoice_issued',
+            'invoice_cancelled',
+            'shipment_dispatched',
+            'shipment_delivered',
+            'return_received',
+            'cod_reconciled',
         ];
 
         $this->assertSame($expectedValues, AuditAction::values());
-        $this->assertCount(34, AuditAction::cases());
+        $this->assertCount(57, AuditAction::cases());
 
         foreach (AuditAction::cases() as $case) {
             $label = $case->label();

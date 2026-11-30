@@ -11,13 +11,39 @@
     $canAccessDashboard = $currentUser !== null && $authService->isEffectiveSuperAdmin($currentUser);
     $canViewBranches = $currentUser !== null && $currentUser->can('viewAny', \App\Models\Branch::class);
     $canAccessCentralWarehouse = $currentUser !== null && $authService->canAccessCentralWarehouse($currentUser);
+    $managedRetailBranchIds = $currentUser !== null ? $authService->managedRetailBranchIds($currentUser) : [];
+    $hasManagedRetailBranches = $managedRetailBranchIds !== [];
+    $canAccessSuppliersAndProcurement = $canAccessDashboard || $canAccessCentralWarehouse;
+    $canAccessCommerceOperations = $canAccessDashboard || $canAccessCentralWarehouse || $hasManagedRetailBranches;
+    $accessibleCommerceBranchIds = $currentUser !== null ? $authService->accessibleCommerceBranchIds($currentUser) : [];
     $canViewStaff = $currentUser !== null && $staffService->canViewStaffDirectory($currentUser);
     $canApproveStaff = $currentUser !== null && $authService->hasGlobalPermission($currentUser, 'staff.approve_activation');
+
+    $brandHomeUrl = match (true) {
+        $canAccessDashboard => route('admin.dashboard'),
+        $canAccessCentralWarehouse => route('admin.central-warehouse.show'),
+        $canViewBranches => route('admin.branches.index'),
+        $canAccessCommerceOperations => route('admin.orders.index'),
+        default => route('home'),
+    };
 
     $pendingApprovalCount = 0;
     if ($canApproveStaff && \Illuminate\Support\Facades\Schema::hasTable('staff_activation_proposals')) {
         $pendingApprovalCount = \App\Models\StaffActivationProposal::query()
             ->where('status', \App\Enums\StaffApprovalStatus::Pending->value)
+            ->count();
+    }
+
+    $pendingOrderCount = 0;
+    if ($canAccessCommerceOperations && \Illuminate\Support\Facades\Schema::hasTable('orders')) {
+        $pendingOrderCount = \App\Models\Order::query()
+            ->where('status', \App\Enums\OrderStatus::PendingConfirmation->value)
+            ->when($accessibleCommerceBranchIds !== null, static function ($query) use ($accessibleCommerceBranchIds): void {
+                $query->where(static function ($nested) use ($accessibleCommerceBranchIds): void {
+                    $nested->whereIn('fulfillment_branch_id', $accessibleCommerceBranchIds)
+                        ->orWhereIn('pickup_branch_id', $accessibleCommerceBranchIds);
+                });
+            })
             ->count();
     }
 
@@ -72,7 +98,7 @@
             aria-label="Thanh điều hướng quản trị chính"
         >
             {{-- Logo Header --}}
-            <a href="{{ route('admin.dashboard') }}" class="bs-ad-sidebar-brand" title="Book_Store — Quản trị">
+            <a href="{{ $brandHomeUrl }}" class="bs-ad-sidebar-brand" title="Book_Store — Quản trị">
                 <span class="bs-ad-brand-icon-lines" aria-hidden="true">
                     {{-- Biểu tượng 4 gáy sách nghiêng đứng chuẩn thiết kế --}}
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
@@ -236,6 +262,149 @@
                             @endif
                         </a>
                     @endif
+                @endif
+
+                {{-- NHÓM: CUNG ỨNG & KHO HÀNG --}}
+                @if ($canAccessCommerceOperations)
+                    <div class="bs-ad-sidebar-section-title">
+                        CUNG ỨNG &amp; KHO HÀNG
+                    </div>
+
+                    @if ($canAccessSuppliersAndProcurement)
+                        <a
+                            href="{{ route('admin.suppliers.index') }}"
+                            class="bs-ad-sidebar-link {{ request()->routeIs('admin.suppliers.*') ? 'is-active' : '' }}"
+                            @if (request()->routeIs('admin.suppliers.*')) aria-current="page" @endif
+                            title="Nhà cung cấp"
+                            aria-label="Nhà cung cấp"
+                        >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                                <circle cx="9" cy="7" r="4"/>
+                                <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                            </svg>
+                            <span class="bs-ad-nav-label">Nhà cung cấp</span>
+                        </a>
+
+                        <a
+                            href="{{ route('admin.procurement.index') }}"
+                            class="bs-ad-sidebar-link {{ request()->routeIs('admin.procurement.*') ? 'is-active' : '' }}"
+                            @if (request()->routeIs('admin.procurement.*')) aria-current="page" @endif
+                            title="Đơn nhập hàng"
+                            aria-label="Đơn nhập hàng"
+                        >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                <polyline points="14 2 14 8 20 8"/>
+                                <line x1="16" y1="13" x2="8" y2="13"/>
+                                <line x1="16" y1="17" x2="8" y2="17"/>
+                            </svg>
+                            <span class="bs-ad-nav-label">Đơn nhập hàng</span>
+                        </a>
+                    @endif
+
+                    <a
+                        href="{{ route('admin.inventory.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.inventory.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.inventory.*')) aria-current="page" @endif
+                        title="Kho hàng & Lô FIFO"
+                        aria-label="Kho hàng & Lô FIFO"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/>
+                            <path d="M12 22V12"/>
+                            <path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/>
+                            <path d="m7.5 4.27 9 5.15"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Kho hàng &amp; Lô FIFO</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.transfers.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.transfers.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.transfers.*')) aria-current="page" @endif
+                        title="Điều chuyển kho"
+                        aria-label="Điều chuyển kho"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="17 1 21 5 17 9"/>
+                            <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                            <polyline points="7 23 3 19 7 15"/>
+                            <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Điều chuyển kho</span>
+                    </a>
+
+                    <div class="bs-ad-sidebar-section-title">
+                        THƯƠNG MẠI &amp; ĐƠN HÀNG
+                    </div>
+
+                    <a
+                        href="{{ route('admin.orders.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.orders.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.orders.*')) aria-current="page" @endif
+                        @if ($pendingOrderCount > 0) data-has-badge="true" @endif
+                        title="Đơn hàng{{ $pendingOrderCount > 0 ? ' ('.$pendingOrderCount.' chờ xác nhận)' : '' }}"
+                        aria-label="Đơn hàng{{ $pendingOrderCount > 0 ? ' ('.$pendingOrderCount.' chờ xác nhận)' : '' }}"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/>
+                            <path d="M3 6h18"/>
+                            <path d="M16 10a4 4 0 0 1-8 0"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Đơn hàng</span>
+                        @if ($pendingOrderCount > 0)
+                            <span class="bs-ad-sidebar-badge">
+                                {{ $pendingOrderCount }}
+                            </span>
+                        @endif
+                    </a>
+
+                    <a
+                        href="{{ route('admin.invoices.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.invoices.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.invoices.*')) aria-current="page" @endif
+                        title="Hóa đơn"
+                        aria-label="Hóa đơn"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+                            <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/>
+                            <path d="M12 17.5v-11"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Hóa đơn</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.shipments.index') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.shipments.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.shipments.*')) aria-current="page" @endif
+                        title="Giao hàng"
+                        aria-label="Giao hàng"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="1" y="3" width="15" height="13"/>
+                            <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/>
+                            <circle cx="5.5" cy="18.5" r="2.5"/>
+                            <circle cx="18.5" cy="18.5" r="2.5"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Giao hàng</span>
+                    </a>
+
+                    <a
+                        href="{{ route('admin.reports.commerce') }}"
+                        class="bs-ad-sidebar-link {{ request()->routeIs('admin.reports.*') ? 'is-active' : '' }}"
+                        @if (request()->routeIs('admin.reports.*')) aria-current="page" @endif
+                        title="Báo cáo kinh doanh"
+                        aria-label="Báo cáo kinh doanh"
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 3v18h18"/>
+                            <path d="m19 9-5 5-4-4-3 3"/>
+                        </svg>
+                        <span class="bs-ad-nav-label">Báo cáo kinh doanh</span>
+                    </a>
                 @endif
 
                 {{-- NHÓM: DANH MỤC SÁCH --}}

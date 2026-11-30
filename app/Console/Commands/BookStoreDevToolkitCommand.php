@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Services\DevTools\DevToolkitDiagnosticsService;
 use App\Support\Environment\DeveloperToolsGate;
 use Illuminate\Console\Command;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -47,10 +48,11 @@ class BookStoreDevToolkitCommand extends Command
             '2' => '2. Quản lý xác minh tài khoản',
             '3' => '3. Kiểm tra đăng nhập Google',
             '4' => '4. Quản lý Gemini AI',
-            '5' => '5. Tự động nhập sách',
-            '6' => '6. Sửa chữa hình ảnh sách',
-            '7' => '7. Kiểm tra và sửa dữ liệu',
-            '8' => '8. Sao lưu và kiểm tra cơ sở dữ liệu',
+            '5' => '5. Nhập sách hàng loạt — Python & AI',
+            '6' => '6. Kiểm duyệt & phát hành sách hàng loạt',
+            '7' => '7. Sửa chữa hình ảnh sách',
+            '8' => '8. Kiểm tra và sửa dữ liệu',
+            '9' => '9. Sao lưu và kiểm tra cơ sở dữ liệu',
             '0' => '0. Thoát',
         ];
 
@@ -78,12 +80,14 @@ class BookStoreDevToolkitCommand extends Command
                 } elseif (str_starts_with($selected, '4.')) {
                     $this->handleGeminiAiMenu();
                 } elseif (str_starts_with($selected, '5.')) {
-                    $this->handleBookImportMenu();
+                    $this->launchPythonBulkBookImporter();
                 } elseif (str_starts_with($selected, '6.')) {
-                    $this->handleBookMediaRepairMenu();
+                    $this->call('bookstore:books:bulk-publish');
                 } elseif (str_starts_with($selected, '7.')) {
-                    $this->handleCatalogMaintenanceMenu();
+                    $this->handleBookMediaRepairMenu();
                 } elseif (str_starts_with($selected, '8.')) {
+                    $this->handleCatalogMaintenanceMenu();
+                } elseif (str_starts_with($selected, '9.')) {
                     $this->handleDatabaseMenu($diagnostics);
                 }
             } catch (Throwable $exception) {
@@ -234,95 +238,53 @@ class BookStoreDevToolkitCommand extends Command
     }
 
     /**
-     * 5. Phân hệ Tự động nhập sách (pipeline Plan-First -> Nghiên cứu sâu -> Cổng 5 ảnh -> Bản nháp).
+     * 5. Phân hệ Nhập sách hàng loạt chính thức duy nhất — khởi chạy trực tiếp CLI Python (`tools/book_importer`).
      */
-    private function handleBookImportMenu(): void
+    private function launchPythonBulkBookImporter(): void
     {
-        $actionChoice = (string) $this->choice('Tự động nhập sách (Plan-First)', [
-            '1. Xem trước danh sách ứng viên (Phase A — không ghi CSDL)',
-            '2. Bắt đầu nhập sách thực tế (Nghiên cứu sâu -> Cổng chất lượng ảnh -> Bản nháp)',
-            '3. Tiếp tục đợt nhập bị gián đoạn từ checkpoint (--resume)',
-            '4. Chạy thử toàn quy trình (DRY-RUN)',
+        $toolDir = base_path('tools/book_importer');
+        $venvPython = PHP_OS_FAMILY === 'Windows'
+            ? $toolDir.DIRECTORY_SEPARATOR.'.venv'.DIRECTORY_SEPARATOR.'Scripts'.DIRECTORY_SEPARATOR.'python.exe'
+            : $toolDir.DIRECTORY_SEPARATOR.'.venv'.DIRECTORY_SEPARATOR.'bin'.DIRECTORY_SEPARATOR.'python';
+        $pythonBin = is_file($venvPython) ? $venvPython : (PHP_OS_FAMILY === 'Windows' ? 'python' : 'python3');
+
+        $modeChoice = (string) $this->choice('Nhập sách hàng loạt — Python & AI', [
+            '1. Bắt đầu đợt nghiên cứu & nhập sách mới',
+            '2. Tiếp tục từ checkpoint gần nhất (--resume)',
+            '3. Chạy thử xem trước không ghi CSDL (--dry-run)',
             '0. Quay lại',
-        ], '1. Xem trước danh sách ứng viên (Phase A — không ghi CSDL)');
+        ], '1. Bắt đầu đợt nghiên cứu & nhập sách mới');
 
-        if (str_starts_with($actionChoice, '0.')) {
+        if (str_starts_with($modeChoice, '0.')) {
             return;
         }
 
-        $planOnly = str_starts_with($actionChoice, '1.');
-        $resume = str_starts_with($actionChoice, '3.');
-        $dryRun = str_starts_with($actionChoice, '4.');
-
-        $countChoice = (string) $this->choice('Chọn số lượng sách mới mục tiêu', [
-            '1', '5', '10', '25', '50', '150', 'Nhập số tùy chỉnh (1..150)', 'Quay lại',
-        ], '5');
-
-        if ($countChoice === 'Quay lại') {
-            return;
+        $cmd = [$pythonBin, '-u', '-m', 'book_importer'];
+        if (str_starts_with($modeChoice, '2.')) {
+            $cmd[] = '--resume';
+        } elseif (str_starts_with($modeChoice, '3.')) {
+            $cmd[] = '--dry-run';
         }
 
-        $limit = $countChoice === 'Nhập số tùy chỉnh (1..150)'
-            ? (int) $this->ask('Nhập số lượng sách (1..150)', '5')
-            : (int) $countChoice;
+        $env = array_merge($_ENV, [
+            'PYTHONPATH' => $toolDir,
+            'PYTHONUNBUFFERED' => '1',
+            'APP_ENV' => (string) config('app.env', 'local'),
+            'BOOKSTORE_DEV_TOOLS_ENABLED' => DeveloperToolsGate::isEnabled() ? 'true' : 'false',
+        ]);
 
-        if ($limit < 1 || $limit > 150) {
-            $this->error('Số lượng sách phải nằm trong khoảng từ 1 đến 150.');
+        $process = new Process($cmd, base_path(), $env);
+        $process->setTimeout(null);
+        $process->setIdleTimeout(null);
 
-            return;
+        if (Process::isTtySupported()) {
+            $process->setTty(true);
+            $process->run();
+        } else {
+            $process->run(function (string $type, string $buffer): void {
+                $this->output->write($buffer);
+            });
         }
-
-        $langChoice = (string) $this->choice('Chọn ngôn ngữ sách thu thập', [
-            'Tất cả (Tiếng Việt và Tiếng Anh)',
-            'Chỉ Tiếng Việt (vi)',
-            'Chỉ Tiếng Anh (en)',
-        ], 'Tất cả (Tiếng Việt và Tiếng Anh)');
-        $langCode = str_contains($langChoice, '(vi)') ? 'vi' : (str_contains($langChoice, '(en)') ? 'en' : 'all');
-
-        $profileChoice = (string) $this->choice('Chọn hồ sơ chất lượng hình ảnh', [
-            'Chặt chẽ — tối thiểu 5 ảnh thật khác biệt (Mặc định)',
-            'Linh hoạt — tối thiểu 1 ảnh bìa thật',
-        ], 'Chặt chẽ — tối thiểu 5 ảnh thật khác biệt (Mặc định)');
-        $profileCode = str_starts_with($profileChoice, 'Chặt chẽ') ? 'strict' : 'relaxed';
-
-        $aiChoice = (string) $this->choice('Làm giàu mô tả bằng Gemini AI?', ['Tắt (Khuyến nghị, nhanh & ổn định)', 'Bật'], 'Tắt (Khuyến nghị, nhanh & ổn định)');
-        $withoutAi = str_starts_with($aiChoice, 'Tắt');
-
-        $this->newLine();
-        $this->info('THÔNG TIN ĐỢT NHẬP (PLAN-FIRST)');
-        $this->line("  Hành động: {$actionChoice}");
-        $this->line("  Số lượng mục tiêu: {$limit} sách");
-        $this->line("  Ngôn ngữ: {$langChoice}");
-        $this->line("  Hồ sơ ảnh: {$profileChoice}");
-        $this->line('  Gemini: '.($withoutAi ? 'Tắt' : 'Bật'));
-        $this->line('  Trạng thái lưu: '.($planOnly || $dryRun ? 'Không ghi CSDL' : 'Bản nháp (tồn kho ban đầu = 0)'));
-        $this->newLine();
-
-        if (! $this->confirm('Xác nhận thực thi với cấu hình trên?', false)) {
-            $this->warn('Đã hủy đợt nhập sách.');
-
-            return;
-        }
-
-        $params = [
-            '--limit' => $limit,
-            '--lang' => $langCode,
-            '--profile' => $profileCode,
-        ];
-        if ($withoutAi) {
-            $params['--without-ai'] = true;
-        }
-        if ($planOnly) {
-            $params['--plan-only'] = true;
-        }
-        if ($dryRun) {
-            $params['--dry-run'] = true;
-        }
-        if ($resume) {
-            $params['--resume'] = true;
-        }
-
-        $this->call('bookstore:books:auto-fill', $params);
     }
 
     /**

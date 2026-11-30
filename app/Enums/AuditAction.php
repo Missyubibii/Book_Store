@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Enums;
 
 /**
- * Mã hành động kiểm toán quản trị chuẩn hóa cho phân hệ nhân sự, phân quyền và chi nhánh (cột `audit_logs.action`).
+ * Mã hành động kiểm toán chuẩn hóa toàn hệ thống (cột `audit_logs.action`).
  *
- * Phạm vi: Chỉ chứa các mã kiểm toán hành chính thuộc Stage 01B; không bao gồm
- * nghiệp vụ tồn kho, đơn hàng, thanh toán hoặc eBook.
+ * Bao gồm quản trị nhân sự, phân quyền, chi nhánh, danh mục sách, bộ sưu tập,
+ * đơn hàng thương mại điện tử, thanh toán COD và điều chỉnh tồn kho.
  */
 enum AuditAction: string
 {
@@ -46,6 +46,29 @@ enum AuditAction: string
     case CollectionItemsUpdated = 'collection_items_updated';
     case CollectionProposalGenerated = 'collection_proposal_generated';
     case CollectionProposalReviewed = 'collection_proposal_reviewed';
+    case OrderCreated = 'order_created';
+    case OrderConfirmed = 'order_confirmed';
+    case OrderStatusChanged = 'order_status_changed';
+    case OrderCancelled = 'order_cancelled';
+    case PaymentConfirmed = 'payment_confirmed';
+    case PaymentStatusChanged = 'payment_status_changed';
+    case InventoryAdjusted = 'inventory_adjusted';
+    case SupplierCreated = 'supplier_created';
+    case SupplierUpdated = 'supplier_updated';
+    case SupplierOfferUpdated = 'supplier_offer_updated';
+    case PurchaseOrderCreated = 'purchase_order_created';
+    case PurchaseOrderConfirmed = 'purchase_order_confirmed';
+    case GoodsReceived = 'goods_received';
+    case StockTransferCreated = 'stock_transfer_created';
+    case StockTransferDispatched = 'stock_transfer_dispatched';
+    case StockTransferReceived = 'stock_transfer_received';
+    case StockTransferCancelled = 'stock_transfer_cancelled';
+    case InvoiceIssued = 'invoice_issued';
+    case InvoiceCancelled = 'invoice_cancelled';
+    case ShipmentDispatched = 'shipment_dispatched';
+    case ShipmentDelivered = 'shipment_delivered';
+    case ReturnReceived = 'return_received';
+    case CodReconciled = 'cod_reconciled';
 
     /**
      * Danh sách giá trị chuỗi hợp lệ lưu trong cơ sở dữ liệu.

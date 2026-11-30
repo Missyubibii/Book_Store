@@ -13,7 +13,6 @@ use App\Models\BookImage;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\CatalogImport\BookAutoFillService;
 use App\Services\CatalogImport\BookMediaImportService;
 use App\Services\CatalogImport\BookMediaRepairService;
 use App\Services\CatalogImport\MultiSourceBookDiscoveryService;
@@ -25,7 +24,7 @@ use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
- * Kiểm thử pipeline khám phá sách & thu thập ảnh đa nguồn (Apple Books, Internet Archive, Gutendex, Open Library, Google Books).
+ * Kiểm thử dịch vụ sửa chữa ảnh & kiểm định đa nguồn chia sẻ (`BookMediaRepairService`, `BookMediaImportService`, `MultiSourceBookDiscoveryService`).
  */
 class MultiSourceBookDiscoveryTest extends TestCase
 {
@@ -41,85 +40,6 @@ class MultiSourceBookDiscoveryTest extends TestCase
 
         $this->artisan('migrate', ['--path' => 'database/migrations_production']);
         $this->seed(RoleAndPermissionSeeder::class);
-    }
-
-    public function test_auto_fill_falls_back_to_apple_books_and_collects_cross_source_images_when_google_books_returns_429(): void
-    {
-        $admin = $this->createSuperAdmin();
-
-        $coverA = $this->createPatternedImageBytes(260, 380, 'stripes_vertical');
-        $coverB = $this->createPatternedImageBytes(260, 380, 'checker_blocks');
-
-        Http::fake([
-            'www.googleapis.com/books/v1/volumes*' => Http::response(['error' => ['code' => 429]], 429),
-            'openlibrary.org/search.json*' => Http::response(['error' => 'Service unavailable'], 503),
-            'itunes.apple.com/search*' => Http::response([
-                'results' => [
-                    [
-                        'trackId' => 987654321,
-                        'trackName' => 'Mắt Biếc',
-                        'artistName' => 'Nguyễn Nhật Ánh',
-                        'description' => 'Câu chuyện tình yêu tuổi học trò sâu lắng tại làng Đo Đo.',
-                        'releaseDate' => '2019-06-01T00:00:00Z',
-                        'artworkUrl100' => 'https://is1-ssl.mzstatic.com/image/thumb/Publication1/v4/aa/bb/cc/100x100bb.jpg',
-                        'price' => 95000,
-                        'currency' => 'VND',
-                        'genres' => ['Tiểu thuyết', 'Văn học'],
-                    ],
-                ],
-            ], 200),
-            'archive.org/advancedsearch.php*' => Http::response([
-                'response' => [
-                    'docs' => [
-                        [
-                            'identifier' => 'mat-biec-nguyen-nhat-anh',
-                            'title' => 'Mắt Biếc',
-                            'creator' => ['Nguyễn Nhật Ánh'],
-                            'publisher' => ['Nhà xuất bản Trẻ'],
-                            'year' => 2019,
-                            'language' => ['vie'],
-                        ],
-                    ],
-                ],
-            ], 200),
-            'gutendex.com/books*' => Http::response(['results' => []], 200),
-            'is1-ssl.mzstatic.com/*' => Http::response($coverA, 200, ['Content-Type' => 'image/png']),
-            'archive.org/services/img/*' => Http::response($coverB, 200, ['Content-Type' => 'image/png']),
-        ]);
-
-        /** @var BookAutoFillService $service */
-        $service = app(BookAutoFillService::class);
-        $report = $service->execute($admin, [
-            'limit' => 1,
-            'language' => 'vi',
-            'enable_gemini' => false,
-            'require_primary_cover' => true,
-            'dry_run' => false,
-            'budget_seconds' => 30,
-        ]);
-
-        $this->assertSame(1, $report['imported_count']);
-        $this->assertContains('apple_books', $report['sources_used']);
-        $this->assertContains('internet_archive', $report['sources_used']);
-
-        $book = Book::query()->with('images')->firstOrFail();
-        $this->assertSame('Mắt Biếc', $book->title);
-        $this->assertCount(2, $book->images);
-        $this->assertNotNull($book->cover_path);
-        $this->assertTrue(Storage::disk('public')->exists($book->cover_path));
-        $this->assertStringStartsWith("books/{$book->id}-", $book->cover_path);
-
-        // Xác minh route ảnh bìa và ảnh thư viện trả về HTTP 200
-        $this->assertNotNull($book->coverUrl());
-        $this->actingAs($admin)
-            ->get($book->coverUrl())
-            ->assertOk();
-
-        foreach ($book->images as $img) {
-            $this->actingAs($admin)
-                ->get($img->url())
-                ->assertOk();
-        }
     }
 
     public function test_cross_source_confidence_matching_rejects_wrong_edition_and_wrong_author(): void

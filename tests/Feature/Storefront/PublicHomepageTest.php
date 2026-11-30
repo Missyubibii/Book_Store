@@ -154,9 +154,10 @@ class PublicHomepageTest extends TestCase
         $this->get('/xac-thuc-email')->assertRedirect('/dang-nhap');
         $this->post('/dang-xuat')->assertRedirect('/dang-nhap');
 
-        // Giỏ hàng phiên làm việc (Module 3) hoạt động công khai; các tuyến thanh toán (Module 4) chưa mở vẫn trả về 404
+        // Giỏ hàng phiên làm việc hoạt động công khai; tuyến đặt hàng /thanh-toan yêu cầu đăng nhập; các tuyến chưa triển khai vẫn trả về 404
         $this->get('/gio-hang')->assertOk();
-        foreach (['/san-pham', '/thanh-toan', '/tim-kiem'] as $route) {
+        $this->get('/thanh-toan')->assertRedirect(route('login'));
+        foreach (['/san-pham', '/tim-kiem'] as $route) {
             $this->get($route)->assertNotFound();
         }
     }

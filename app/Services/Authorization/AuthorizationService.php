@@ -430,4 +430,100 @@ class AuthorizationService
             ->orderBy('id')
             ->get();
     }
+
+    /**
+     * Lấy danh sách ID các chi nhánh bán lẻ đang hoạt động mà nhân sự giữ vai trò `branch_admin` hiệu lực.
+     *
+     * Luồng dữ liệu:
+     * AuthorizationService -> `branches` (`retail_branch`, `active`)
+     * + `branch_assignments` (`active`) + `branch_role_assignments` (`branch`, `branch_admin`).
+     *
+     * @return list<int>
+     */
+    public function managedRetailBranchIds(?User $user): array
+    {
+        if (! $this->isEffectiveStaff($user) || ! $this->hasCompletedOnboardingPasswordChange($user)) {
+            return [];
+        }
+
+        return array_values(array_map(
+            static fn (mixed $id): int => (int) $id,
+            DB::table('branches')
+                ->join('branch_assignments', 'branch_assignments.branch_id', '=', 'branches.id')
+                ->join('branch_role_assignments', function ($join): void {
+                    $join->on('branch_role_assignments.user_id', '=', 'branch_assignments.user_id')
+                        ->on('branch_role_assignments.branch_id', '=', 'branch_assignments.branch_id');
+                })
+                ->join('roles', 'roles.id', '=', 'branch_role_assignments.role_id')
+                ->where('branches.type', BranchType::RetailBranch->value)
+                ->where('branches.status', BranchStatus::Active->value)
+                ->where('branch_assignments.user_id', $user->id)
+                ->where('branch_assignments.status', BranchAssignmentStatus::Active->value)
+                ->where('branch_role_assignments.user_id', $user->id)
+                ->where('branch_role_assignments.role_scope', RoleScope::Branch->value)
+                ->where('roles.scope', RoleScope::Branch->value)
+                ->where('roles.code', 'branch_admin')
+                ->distinct()
+                ->orderBy('branches.id')
+                ->pluck('branches.id')
+                ->all(),
+        ));
+    }
+
+    /**
+     * Trả về danh sách ID chi nhánh / kho thương mại mà nhân sự được phép vận hành.
+     *
+     * Quy ước giá trị trả về:
+     * - `null`: Super Admin hiệu lực (không giới hạn phạm vi chi nhánh).
+     * - `list<int>` (không rỗng): hợp nhất ID Kho trung tâm (nếu có quyền Kho trung tâm) và các chi nhánh bán lẻ được quản lý.
+     * - `[]`: không có quyền vận hành thương mại tại bất kỳ chi nhánh/kho nào.
+     *
+     * @return list<int>|null
+     */
+    public function accessibleCommerceBranchIds(?User $user): ?array
+    {
+        if (! $this->isEffectiveStaff($user) || ! $this->hasCompletedOnboardingPasswordChange($user)) {
+            return [];
+        }
+
+        if ($this->isEffectiveSuperAdmin($user)) {
+            return null;
+        }
+
+        $branchIds = $this->managedRetailBranchIds($user);
+
+        if ($this->canAccessCentralWarehouse($user)) {
+            $centralWarehouse = $this->getCentralWarehouse();
+            if ($centralWarehouse !== null && $centralWarehouse->status === BranchStatus::Active) {
+                $branchIds[] = (int) $centralWarehouse->id;
+            }
+        }
+
+        $branchIds = array_values(array_unique($branchIds));
+        sort($branchIds);
+
+        return $branchIds;
+    }
+
+    /**
+     * Kiểm tra nhân sự có quyền quản trị nghiệp vụ thương mại / tồn kho cho một chi nhánh hoặc kho cụ thể.
+     */
+    public function canManageBranchCommerce(?User $user, ?int $branchId): bool
+    {
+        if (! $this->isEffectiveStaff($user) || ! $this->hasCompletedOnboardingPasswordChange($user)) {
+            return false;
+        }
+
+        if ($this->isEffectiveSuperAdmin($user)) {
+            return true;
+        }
+
+        if ($branchId === null) {
+            return false;
+        }
+
+        $accessibleBranchIds = $this->accessibleCommerceBranchIds($user);
+
+        return $accessibleBranchIds !== null && in_array($branchId, $accessibleBranchIds, true);
+    }
 }

@@ -15,9 +15,11 @@ use App\Models\StaffActivationProposal;
 use App\Models\User;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Branches\BranchAdministrationService;
+use App\Services\Orders\OrderService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class AdminDashboardController extends Controller
@@ -32,6 +34,7 @@ class AdminDashboardController extends Controller
         Request $request,
         AuthorizationService $authorization,
         BranchAdministrationService $branchAdmin,
+        OrderService $orderService,
     ): View {
         $user = $request->user();
 
@@ -150,6 +153,25 @@ class AdminDashboardController extends Controller
 
         $effectivePermissions = $authorization->effectiveGlobalPermissions($user);
 
+        // 8. Thống kê thương mại & doanh thu thực tế (chỉ truy vấn khi bảng `orders` tồn tại)
+        $commercialSummary = Schema::hasTable('orders')
+            ? $orderService->getCommercialSummary()
+            : [
+                'total_orders' => 0,
+                'pending_orders' => 0,
+                'confirmed_orders' => 0,
+                'processing_orders' => 0,
+                'shipping_orders' => 0,
+                'delivered_orders' => 0,
+                'completed_orders' => 0,
+                'cancelled_orders' => 0,
+                'delivery_failed_orders' => 0,
+                'gross_order_value_vnd' => 0,
+                'unpaid_cod_value_vnd' => 0,
+                'collected_revenue_vnd' => 0,
+                'cancelled_value_vnd' => 0,
+            ];
+
         return view('admin.dashboard', [
             'adminUser' => $user,
             'period' => $period,
@@ -165,6 +187,7 @@ class AdminDashboardController extends Controller
                 'new_customers_period' => $newCustomersPeriod,
                 'pending_approvals' => $pendingApprovalsCount,
             ],
+            'commercialSummary' => $commercialSummary,
             'pendingProposals' => $pendingProposals,
             'branchSummary' => $branchSummary,
             'centralWarehouse' => $centralWarehouse,

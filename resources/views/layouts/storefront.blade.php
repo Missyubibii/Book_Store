@@ -53,24 +53,31 @@
                         <a href="{{ route('home') }}#kham-pha-the-loai" class="bs-sf-nav-link">
                             Thể loại
                         </a>
-                        <a href="{{ route('home') }}#tim-kiem-sach" class="bs-sf-nav-link">
+                        {{-- <a href="{{ route('home') }}#tim-kiem-sach" class="bs-sf-nav-link">
                             Tìm kiếm
-                        </a>
+                        </a> --}}
                         @auth
-                            <a
+                            {{-- <a
                                 href="{{ route('storefront.wishlist.index') }}"
                                 class="bs-sf-nav-link {{ request()->routeIs('storefront.wishlist.*') ? 'is-current' : '' }}"
                                 @if (request()->routeIs('storefront.wishlist.*')) aria-current="page" @endif
                             >
                                 Yêu thích
                             </a>
+                            <a
+                                href="{{ route('storefront.orders.index') }}"
+                                class="bs-sf-nav-link {{ request()->routeIs('storefront.orders.*') ? 'is-current' : '' }}"
+                                @if (request()->routeIs('storefront.orders.*')) aria-current="page" @endif
+                            >
+                                Đơn hàng của tôi
+                            </a> --}}
                         @endauth
                     </nav>
                 </div>
 
                 <div class="bs-sf-actions">
                     {{-- Điểm vào Tìm kiếm nhanh trên thanh điều hướng --}}
-                    <a
+                    {{-- <a
                         href="{{ request()->routeIs('home') ? '#tim-kiem-sach' : route('storefront.books.index') }}"
                         class="bs-sf-icon-btn bs-sf-header-search-pill"
                         aria-label="Mở tìm kiếm sách"
@@ -93,7 +100,7 @@
                                 <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
                             </svg>
                         </a>
-                    @endauth
+                    @endauth --}}
 
                     {{-- Điểm vào Giỏ hàng Phiên làm việc --}}
                     <div class="bs-sf-popover-wrap" data-popover-container="cart">
@@ -231,6 +238,10 @@
                                         </a>
                                     @endunless
 
+                                    <a href="{{ route('storefront.orders.index') }}" class="bs-sf-btn-outline-sm">
+                                        Đơn hàng của tôi
+                                    </a>
+
                                     <a href="{{ route('storefront.wishlist.index') }}" class="bs-sf-btn-outline-sm">
                                         Tủ sách yêu thích
                                     </a>
@@ -298,6 +309,14 @@
                         Giỏ hàng ({{ $sfCartQty }})
                     </a>
                     @auth
+                        <a
+                            href="{{ route('storefront.orders.index') }}"
+                            class="bs-sf-mobile-link"
+                            @if (request()->routeIs('storefront.orders.*')) aria-current="page" @endif
+                            data-panel-close="mobile-menu"
+                        >
+                            Đơn hàng của tôi
+                        </a>
                         <a
                             href="{{ route('storefront.wishlist.index') }}"
                             class="bs-sf-mobile-link"
@@ -389,6 +408,7 @@
                         <ul class="bs-sf-footer-list">
                             <li><a href="{{ route('storefront.cart.index') }}" class="bs-sf-footer-link">Giỏ hàng của bạn</a></li>
                             @auth
+                                <li><a href="{{ route('storefront.orders.index') }}" class="bs-sf-footer-link">Đơn hàng của tôi</a></li>
                                 <li><a href="{{ route('storefront.wishlist.index') }}" class="bs-sf-footer-link">Tủ sách yêu thích</a></li>
                                 @unless (auth()->user()->hasVerifiedEmail())
                                     <li><a href="{{ route('verification.notice') }}" class="bs-sf-footer-link">Xác thực địa chỉ email</a></li>

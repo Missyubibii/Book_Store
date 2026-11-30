@@ -311,8 +311,8 @@
                             @php
                                 $isPrinted = $edition->isPrinted();
                                 $stockQty = (int) $edition->stock_quantity;
-                                $canPurchase = $edition->isEbook() || $stockQty > 0;
-                                $maxOrderQty = $edition->isEbook() ? 1 : max(1, min(99, $stockQty));
+                                $canPurchase = $isPrinted && $stockQty > 0;
+                                $maxOrderQty = $isPrinted ? max(1, min(99, $stockQty)) : 1;
                             @endphp
                             <div class="bs-sf-edition-item" data-edition-id="{{ $edition->id }}">
                                 <div class="bs-sf-edition-main">
@@ -328,7 +328,7 @@
                                                 <span class="bs-sf-stock-pill is-out-of-stock">Tạm hết hàng (0 cuốn)</span>
                                             @endif
                                         @else
-                                            <span class="bs-sf-stock-pill is-ebook">Cấp quyền đọc theo tài khoản</span>
+                                            <span class="bs-sf-stock-pill is-out-of-stock">Tạm hoãn mở bán eBook · Hiện chỉ hỗ trợ đặt mua sách in vật lý</span>
                                         @endif
                                     </div>
 
@@ -387,6 +387,10 @@
                                                     Thêm vào giỏ
                                                 </button>
                                             </form>
+                                        @elseif ($edition->isEbook())
+                                            <button type="button" class="bs-sf-btn-disabled-inline" disabled aria-disabled="true" title="Hiện chỉ hỗ trợ đặt mua sách in vật lý">
+                                                Tạm hoãn mở bán eBook
+                                            </button>
                                         @else
                                             <button type="button" class="bs-sf-btn-disabled-inline" disabled aria-disabled="true">
                                                 Tạm hết hàng

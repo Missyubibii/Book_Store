@@ -496,6 +496,22 @@
                                     </div>
                                     @if ($canUpdateBook)
                                         <div class="bs-ad-inline-actions">
+                                            @if ($edition->isPrinted())
+                                                <x-admin.button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    :href="route('admin.inventory.index', ['search' => $edition->sku])"
+                                                >
+                                                    Nhập kho
+                                                </x-admin.button>
+                                                <x-admin.button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    :href="route('admin.inventory.movements', ['edition_id' => $edition->id])"
+                                                >
+                                                    Lịch sử kho
+                                                </x-admin.button>
+                                            @endif
                                             <x-admin.button
                                                 variant="secondary"
                                                 size="sm"
@@ -559,6 +575,14 @@
                                         <td class="bs-ad-td-action">
                                             @if ($canUpdateBook)
                                                 <div class="bs-ad-inline-actions">
+                                                    @if ($edition->isPrinted())
+                                                        <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.index', ['search' => $edition->sku])">
+                                                            Nhập kho
+                                                        </x-admin.button>
+                                                        <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.movements', ['edition_id' => $edition->id])">
+                                                            Lịch sử kho
+                                                        </x-admin.button>
+                                                    @endif
                                                     <x-admin.button variant="secondary" size="sm" :href="route('admin.books.show', ['book' => $book, 'edit_edition' => $edition->id])">
                                                         Sửa
                                                     </x-admin.button>

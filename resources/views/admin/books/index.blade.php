@@ -181,9 +181,26 @@
                 </x-admin.button>
             </x-admin.empty-state>
         @else
+            <form
+                id="bulk-publish-books-form"
+                method="POST"
+                action="{{ route('admin.books.bulk-publish') }}"
+                class="bs-ad-col-toolbar"
+                onsubmit="return confirm('Xác nhận phát hành các tác phẩm đủ điều kiện đã được đánh dấu? Các sách thiếu ảnh bìa chính hoặc chưa có phiên bản đang bán hợp lệ sẽ được giữ lại ở trạng thái Bản nháp.');"
+            >
+                @csrf
+                <x-admin.button type="submit" variant="secondary" size="sm">
+                    Phát hành sách đã chọn
+                </x-admin.button>
+                <span class="bs-ad-muted-meta">
+                    Đánh dấu các sách muốn phát hành rồi nhấn xác nhận 1 lần (hệ thống tự tái kiểm tra điều kiện và ghi Nhật ký hoạt động).
+                </span>
+            </form>
+
             <x-admin.data-table>
                 <thead>
                     <tr>
+                        <th style="width: 2.5rem;" aria-label="Chọn sách">CHỌN</th>
                         <th>TÁC PHẨM &amp; TÁC GIẢ</th>
                         <th>THỂ LOẠI</th>
                         <th>ĐỊNH DẠNG</th>
@@ -201,6 +218,15 @@
                             $hasEbook = $book->editions->contains(fn ($e) => $e->isEbook());
                         @endphp
                         <tr>
+                            <td>
+                                <input
+                                    type="checkbox"
+                                    name="book_ids[]"
+                                    value="{{ $book->id }}"
+                                    form="bulk-publish-books-form"
+                                    aria-label="Chọn sách {{ $book->title }}"
+                                >
+                            </td>
                             <td>
                                 <div class="bs-ad-book-cell">
                                     @if ($book->coverUrl())

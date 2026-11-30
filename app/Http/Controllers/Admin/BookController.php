@@ -20,6 +20,7 @@ use App\Models\BookImage;
 use App\Models\BookTag;
 use App\Models\Publisher;
 use App\Services\Catalog\BookCatalogService;
+use App\Services\Catalog\BulkBookPublicationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -38,7 +39,54 @@ class BookController extends Controller
 {
     public function __construct(
         private readonly BookCatalogService $bookCatalog,
+        private readonly BulkBookPublicationService $bulkPublication,
     ) {}
+
+    /**
+     * Phát hành hàng loạt các tác phẩm sách được quản trị viên chọn tường minh từ danh sách.
+     *
+     * Entry point: POST /quan-tri/sach/phat-hanh-hang-loat (`admin.books.bulk-publish`)
+     * Next step: BulkBookPublicationService::publishSelectedBooks() -> BookCatalogService::updateBookStatus()
+     */
+    public function bulkPublish(Request $request): RedirectResponse
+    {
+        Gate::authorize('update', Book::class);
+
+        $validated = $request->validate([
+            'book_ids' => ['required', 'array', 'min:1'],
+            'book_ids.*' => ['integer', 'exists:books,id'],
+            'batch_id' => ['nullable', 'string', 'max:120'],
+        ], [
+            'book_ids.required' => 'Vui lòng chọn ít nhất một tác phẩm sách cần phát hành.',
+            'book_ids.min' => 'Vui lòng chọn ít nhất một tác phẩm sách cần phát hành.',
+        ]);
+
+        $summary = $this->bulkPublication->publishSelectedBooks(
+            actor: $request->user(),
+            bookIds: array_map('intval', (array) $validated['book_ids']),
+            batchId: isset($validated['batch_id']) ? (string) $validated['batch_id'] : null,
+        );
+
+        $parts = [
+            "Phát hành thành công: {$summary['published_count']}/{$summary['total_selected']} sách",
+        ];
+        if ($summary['already_published_count'] > 0) {
+            $parts[] = "bỏ qua {$summary['already_published_count']} sách đã phát hành";
+        }
+        if ($summary['blocked_count'] > 0) {
+            $parts[] = "chặn {$summary['blocked_count']} sách chưa đủ điều kiện";
+        }
+        if ($summary['failed_count'] > 0) {
+            $parts[] = "lỗi {$summary['failed_count']} sách";
+        }
+
+        $message = implode(' · ', $parts).'.';
+        $flashType = $summary['published_count'] > 0 ? 'success' : 'error';
+
+        return redirect()
+            ->route('admin.books.index')
+            ->with($flashType, $message);
+    }
 
     /**
      * Hiển thị danh sách tác phẩm sách với bộ lọc thể loại, định dạng, trạng thái và tìm kiếm.

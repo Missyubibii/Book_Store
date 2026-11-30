@@ -86,19 +86,22 @@ class BookStoreDevToolkitCommandTest extends TestCase
             'mail.default' => 'smtp',
         ]);
 
+        $mainChoices = [
+            '1. Quản lý tài khoản Super Admin',
+            '2. Quản lý xác minh tài khoản',
+            '3. Kiểm tra đăng nhập Google',
+            '4. Quản lý Gemini AI',
+            '5. Nhập sách hàng loạt — Python & AI',
+            '6. Kiểm duyệt & phát hành sách hàng loạt',
+            '7. Sửa chữa hình ảnh sách',
+            '8. Kiểm tra và sửa dữ liệu',
+            '9. Sao lưu và kiểm tra cơ sở dữ liệu',
+            '0. Thoát',
+        ];
+
         $this->artisan('bookstore:dev')
             // 1. Kiểm tra Super Admin (chỉ đọc)
-            ->expectsChoice('Chọn phân hệ cần thao tác', '1. Quản lý tài khoản Super Admin', [
-                '1. Quản lý tài khoản Super Admin',
-                '2. Quản lý xác minh tài khoản',
-                '3. Kiểm tra đăng nhập Google',
-                '4. Quản lý Gemini AI',
-                '5. Tự động nhập sách',
-                '6. Sửa chữa hình ảnh sách',
-                '7. Kiểm tra và sửa dữ liệu',
-                '8. Sao lưu và kiểm tra cơ sở dữ liệu',
-                '0. Thoát',
-            ])
+            ->expectsChoice('Chọn phân hệ cần thao tác', '1. Quản lý tài khoản Super Admin', $mainChoices)
             ->expectsChoice('Quản lý tài khoản Super Admin', '1. Xem danh sách & trạng thái Super Admin (Chỉ đọc)', [
                 '1. Xem danh sách & trạng thái Super Admin (Chỉ đọc)',
                 '2. Khởi tạo Super Admin đầu tiên (bookstore:bootstrap-super-admin)',
@@ -108,17 +111,7 @@ class BookStoreDevToolkitCommandTest extends TestCase
             ])
             ->expectsOutputToContain('admin-dev@bookstore.local')
             // 2. Kiểm tra Google OAuth (không được lộ GOOGLE_CLIENT_SECRET)
-            ->expectsChoice('Chọn phân hệ cần thao tác', '3. Kiểm tra đăng nhập Google', [
-                '1. Quản lý tài khoản Super Admin',
-                '2. Quản lý xác minh tài khoản',
-                '3. Kiểm tra đăng nhập Google',
-                '4. Quản lý Gemini AI',
-                '5. Tự động nhập sách',
-                '6. Sửa chữa hình ảnh sách',
-                '7. Kiểm tra và sửa dữ liệu',
-                '8. Sao lưu và kiểm tra cơ sở dữ liệu',
-                '0. Thoát',
-            ])
+            ->expectsChoice('Chọn phân hệ cần thao tác', '3. Kiểm tra đăng nhập Google', $mainChoices)
             ->expectsChoice('Kiểm tra đăng nhập Google', '1. Chẩn đoán cấu hình OAuth, tuyến đường & tài khoản liên kết (Chỉ đọc)', [
                 '1. Chẩn đoán cấu hình OAuth, tuyến đường & tài khoản liên kết (Chỉ đọc)',
                 '2. Mở trình thiết lập Gmail SMTP & Google OAuth (bookstore:setup-google)',
@@ -128,17 +121,7 @@ class BookStoreDevToolkitCommandTest extends TestCase
             ->doesntExpectOutputToContain('SUPER_SECRET_GOOGLE_VALUE_XYZ')
             ->doesntExpectOutputToContain('SUPER_SECRET_SMTP_PASS_999')
             // 3. Thoát an toàn không thay đổi dữ liệu
-            ->expectsChoice('Chọn phân hệ cần thao tác', '0. Thoát', [
-                '1. Quản lý tài khoản Super Admin',
-                '2. Quản lý xác minh tài khoản',
-                '3. Kiểm tra đăng nhập Google',
-                '4. Quản lý Gemini AI',
-                '5. Tự động nhập sách',
-                '6. Sửa chữa hình ảnh sách',
-                '7. Kiểm tra và sửa dữ liệu',
-                '8. Sao lưu và kiểm tra cơ sở dữ liệu',
-                '0. Thoát',
-            ])
+            ->expectsChoice('Chọn phân hệ cần thao tác', '0. Thoát', $mainChoices)
             ->expectsOutputToContain('Đã thoát công cụ phát triển Book_Store.')
             ->assertSuccessful();
     }
@@ -161,52 +144,29 @@ class BookStoreDevToolkitCommandTest extends TestCase
         $this->assertNull($unverified->refresh()->email_verified_at);
     }
 
-    public function test_import_menu_shows_summary_handles_cancellation_and_runs_dry_run(): void
+    public function test_import_menu_has_single_python_importer_entry_and_allows_back_navigation(): void
     {
-        Http::fake([
-            'www.googleapis.com/books/v1/volumes*' => Http::response(['items' => []], 200),
-            'openlibrary.org/search.json*' => Http::response(['docs' => []], 200),
-        ]);
-
         $mainChoices = [
             '1. Quản lý tài khoản Super Admin',
             '2. Quản lý xác minh tài khoản',
             '3. Kiểm tra đăng nhập Google',
             '4. Quản lý Gemini AI',
-            '5. Tự động nhập sách',
-            '6. Sửa chữa hình ảnh sách',
-            '7. Kiểm tra và sửa dữ liệu',
-            '8. Sao lưu và kiểm tra cơ sở dữ liệu',
+            '5. Nhập sách hàng loạt — Python & AI',
+            '6. Kiểm duyệt & phát hành sách hàng loạt',
+            '7. Sửa chữa hình ảnh sách',
+            '8. Kiểm tra và sửa dữ liệu',
+            '9. Sao lưu và kiểm tra cơ sở dữ liệu',
             '0. Thoát',
         ];
 
         $this->artisan('bookstore:dev')
-            ->expectsChoice('Chọn phân hệ cần thao tác', '5. Tự động nhập sách', $mainChoices)
-            ->expectsChoice('Tự động nhập sách (Plan-First)', '4. Chạy thử toàn quy trình (DRY-RUN)', [
-                '1. Xem trước danh sách ứng viên (Phase A — không ghi CSDL)',
-                '2. Bắt đầu nhập sách thực tế (Nghiên cứu sâu -> Cổng chất lượng ảnh -> Bản nháp)',
-                '3. Tiếp tục đợt nhập bị gián đoạn từ checkpoint (--resume)',
-                '4. Chạy thử toàn quy trình (DRY-RUN)',
+            ->expectsChoice('Chọn phân hệ cần thao tác', '5. Nhập sách hàng loạt — Python & AI', $mainChoices)
+            ->expectsChoice('Nhập sách hàng loạt — Python & AI', '0. Quay lại', [
+                '1. Bắt đầu đợt nghiên cứu & nhập sách mới',
+                '2. Tiếp tục từ checkpoint gần nhất (--resume)',
+                '3. Chạy thử xem trước không ghi CSDL (--dry-run)',
                 '0. Quay lại',
             ])
-            ->expectsChoice('Chọn số lượng sách mới mục tiêu', '5', ['1', '5', '10', '25', '50', '150', 'Nhập số tùy chỉnh (1..150)', 'Quay lại'])
-            ->expectsChoice('Chọn ngôn ngữ sách thu thập', 'Tất cả (Tiếng Việt và Tiếng Anh)', [
-                'Tất cả (Tiếng Việt và Tiếng Anh)',
-                'Chỉ Tiếng Việt (vi)',
-                'Chỉ Tiếng Anh (en)',
-            ])
-            ->expectsChoice('Chọn hồ sơ chất lượng hình ảnh', 'Chặt chẽ — tối thiểu 5 ảnh thật khác biệt (Mặc định)', [
-                'Chặt chẽ — tối thiểu 5 ảnh thật khác biệt (Mặc định)',
-                'Linh hoạt — tối thiểu 1 ảnh bìa thật',
-            ])
-            ->expectsChoice('Làm giàu mô tả bằng Gemini AI?', 'Tắt (Khuyến nghị, nhanh & ổn định)', [
-                'Tắt (Khuyến nghị, nhanh & ổn định)',
-                'Bật',
-            ])
-            ->expectsOutputToContain('THÔNG TIN ĐỢT NHẬP (PLAN-FIRST)')
-            ->expectsOutputToContain('Số lượng mục tiêu: 5 sách')
-            ->expectsConfirmation('Xác nhận thực thi với cấu hình trên?', 'no')
-            ->expectsOutputToContain('Đã hủy đợt nhập sách.')
             ->expectsChoice('Chọn phân hệ cần thao tác', '0. Thoát', $mainChoices)
             ->assertSuccessful();
     }

@@ -12,13 +12,19 @@ use App\Models\Book;
 use App\Models\BookCategory;
 use App\Models\BookTag;
 use App\Models\Branch;
+use App\Models\Invoice;
+use App\Models\Order;
 use App\Models\Permission;
 use App\Models\Publisher;
 use App\Models\StaffActivationProposal;
+use App\Models\Supplier;
 use App\Models\User;
 use App\Policies\BranchPolicy;
 use App\Policies\CatalogPolicy;
+use App\Policies\InvoicePolicy;
+use App\Policies\OrderPolicy;
 use App\Policies\StaffActivationProposalPolicy;
+use App\Policies\SupplierPolicy;
 use App\Policies\UserGovernancePolicy;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Authorization\BranchContextResolver;
@@ -111,6 +117,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(BookTag::class, CatalogPolicy::class);
         Gate::policy(Author::class, CatalogPolicy::class);
         Gate::policy(Publisher::class, CatalogPolicy::class);
+        Gate::policy(Order::class, OrderPolicy::class);
+        Gate::policy(Supplier::class, SupplierPolicy::class);
+        Gate::policy(Invoice::class, InvoicePolicy::class);
 
         $permissionScopes = PermissionCatalog::scopeByCode();
 
