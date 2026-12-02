@@ -32,7 +32,10 @@ class SupplierController extends Controller
     ) {}
 
     /**
-     * Hiển thị danh sách nhà cung cấp và biểu mẫu tạo nhanh nhà cung cấp mới.
+     * Hiển thị danh sách nhà cung cấp toàn chiều rộng kèm hộp thoại modal tạo mới nhà cung cấp.
+     *
+     * Entry point: GET /quan-tri/nha-cung-cap (`admin.suppliers.index`)
+     * Next step: SupplierService::paginateSuppliers() -> Blade view `admin.suppliers.index`
      */
     public function index(Request $request): View
     {

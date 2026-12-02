@@ -115,7 +115,7 @@
             </x-admin.empty-state>
         @else
             <x-admin.data-table>
-                <thead>
+                <x-slot:head>
                     <tr>
                         <th>THỜI GIAN</th>
                         <th>SÁCH &amp; PHIÊN BẢN</th>
@@ -127,9 +127,9 @@
                         <th>LÝ DO</th>
                         <th>ĐƠN HÀNG LIÊN QUAN</th>
                     </tr>
-                </thead>
-                <tbody>
-                    @foreach ($movements as $movement)
+                </x-slot:head>
+
+                @foreach ($movements as $movement)
                         @php
                             $delta = (int) $movement->quantity_delta;
                             $deltaFormatted = ($delta > 0 ? '+' : '').number_format($delta, 0, ',', '.');
@@ -199,8 +199,7 @@
                                 @endif
                             </td>
                         </tr>
-                    @endforeach
-                </tbody>
+                @endforeach
             </x-admin.data-table>
 
             <x-admin.pagination :paginator="$movements" />

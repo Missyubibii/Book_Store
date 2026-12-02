@@ -391,7 +391,16 @@
                         </ul>
 
                         <div class="bs-ad-col-proposal-actions">
-                            <form method="POST" action="{{ route('admin.collections.proposals.approve', [$collection, $proposal]) }}" class="bs-ad-col-toolbar">
+                            <form
+                                method="POST"
+                                action="{{ route('admin.collections.proposals.approve', [$collection, $proposal]) }}"
+                                data-confirm-state
+                                data-confirm-title="Phê duyệt và áp dụng đề xuất"
+                                data-confirm-message="Xác nhận phê duyệt Đề xuất #{{ $proposal->id }} và áp dụng danh sách sách vào bộ sưu tập {{ $collection->title }}? Các sách đã ghim và loại trừ vẫn được bảo toàn."
+                                data-confirm-action="Phê duyệt &amp; Áp dụng"
+                                data-confirm-variant="primary"
+                                class="bs-ad-col-toolbar"
+                            >
                                 @csrf
                                 <div class="bs-ad-col-toolbar-grow">
                                     <label for="approve-notes-{{ $proposal->id }}" class="bs-sr-only">Ghi chú phê duyệt</label>
@@ -406,7 +415,16 @@
                                 </div>
                                 <x-admin.button type="submit" variant="primary" size="sm">Phê duyệt &amp; Áp dụng</x-admin.button>
                             </form>
-                            <form method="POST" action="{{ route('admin.collections.proposals.reject', [$collection, $proposal]) }}" class="bs-ad-col-toolbar">
+                            <form
+                                method="POST"
+                                action="{{ route('admin.collections.proposals.reject', [$collection, $proposal]) }}"
+                                data-confirm-state
+                                data-confirm-title="Từ chối đề xuất bộ sưu tập"
+                                data-confirm-message="Xác nhận từ chối Đề xuất #{{ $proposal->id }} cho bộ sưu tập {{ $collection->title }}? Danh sách sách hiện tại sẽ không thay đổi."
+                                data-confirm-action="Xác nhận từ chối"
+                                data-confirm-variant="danger"
+                                class="bs-ad-col-toolbar"
+                            >
                                 @csrf
                                 <div class="bs-ad-col-toolbar-grow">
                                     <label for="reject-notes-{{ $proposal->id }}" class="bs-sr-only">Lý do từ chối</label>
@@ -465,7 +483,17 @@
             />
         </dl>
 
-        <form method="POST" action="{{ route('admin.collections.status.update', $collection) }}" class="bs-ad-col-toolbar bs-ad-col-status-form" data-admin-form>
+        <form
+            method="POST"
+            action="{{ route('admin.collections.status.update', $collection) }}"
+            class="bs-ad-col-toolbar bs-ad-col-status-form"
+            data-confirm-state
+            data-confirm-title="Cập nhật trạng thái bộ sưu tập"
+            data-confirm-message="Xác nhận thay đổi trạng thái vòng đời cho bộ sưu tập {{ $collection->title }}? Chỉ bộ sưu tập ở trạng thái Đang phát hành mới hiển thị công khai trên cửa hàng."
+            data-confirm-action="Cập nhật trạng thái"
+            data-confirm-variant="primary"
+            data-admin-form
+        >
             @csrf
             @method('PATCH')
             <div class="bs-ad-col-status-select">
@@ -502,7 +530,11 @@
             <form
                 method="POST"
                 action="{{ route('admin.collections.destroy', $collection) }}"
-                onsubmit="return confirm('Bạn có chắc chắn muốn xóa bộ sưu tập này? Các tác phẩm sách gốc sẽ không bị ảnh hưởng.');"
+                data-confirm-state
+                data-confirm-title="Xóa bộ sưu tập sách"
+                data-confirm-message="Bạn có chắc chắn muốn xóa bộ sưu tập {{ $collection->title }}? Các tác phẩm sách gốc sẽ không bị ảnh hưởng."
+                data-confirm-action="Xác nhận xóa"
+                data-confirm-variant="danger"
             >
                 @csrf
                 @method('DELETE')

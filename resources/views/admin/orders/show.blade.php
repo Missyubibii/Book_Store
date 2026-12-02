@@ -211,6 +211,11 @@
                     <form
                         method="POST"
                         action="{{ route('admin.orders.confirm-cod', $order) }}"
+                        data-confirm-state
+                        data-confirm-title="Xác nhận đã thu tiền COD"
+                        data-confirm-message="Xác nhận đã thu đủ tiền mặt COD cho đơn hàng {{ $order->order_code }}? Trạng thái thanh toán sẽ chuyển sang Đã thanh toán và được ghi nhận vào nhật ký kiểm toán."
+                        data-confirm-action="Xác nhận đã thu COD"
+                        data-confirm-variant="primary"
                         class="mt-4 pt-4 border-t border-[#E5E5EA] flex flex-col gap-3"
                     >
                         @csrf
@@ -284,6 +289,11 @@
                             <form
                                 method="POST"
                                 action="{{ route('admin.orders.reconcile-cod', $order) }}"
+                                data-confirm-state
+                                data-confirm-title="Xác nhận đối soát COD"
+                                data-confirm-message="Xác nhận đã đối soát xong khoản thu hộ COD của đơn hàng {{ $order->order_code }} với đơn vị vận chuyển? Trạng thái đối soát sẽ chuyển sang Đã đối soát."
+                                data-confirm-action="Xác nhận đối soát"
+                                data-confirm-variant="primary"
                                 class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end"
                             >
                                 @csrf
@@ -396,7 +406,16 @@
 
                                     <div class="flex flex-wrap gap-2">
                                         @if ($shipment->status === \App\Enums\ShipmentStatus::Preparing && \Illuminate\Support\Facades\Route::has('admin.shipments.dispatch'))
-                                            <form method="POST" action="{{ route('admin.shipments.dispatch', $shipment) }}" class="flex flex-wrap gap-2 items-center">
+                                            <form
+                                                method="POST"
+                                                action="{{ route('admin.shipments.dispatch', $shipment) }}"
+                                                data-confirm-state
+                                                data-confirm-title="Bàn giao vận đơn cho đơn vị vận chuyển"
+                                                data-confirm-message="Xác nhận bàn giao vận đơn {{ $shipment->shipment_code }} cho đơn vị vận chuyển? Trạng thái vận đơn sẽ chuyển sang Đã bàn giao vận chuyển."
+                                                data-confirm-action="Bàn giao vận chuyển"
+                                                data-confirm-variant="primary"
+                                                class="flex flex-wrap gap-2 items-center"
+                                            >
                                                 @csrf
                                                 <input
                                                     type="text"
@@ -416,13 +435,30 @@
                                             </form>
                                         @elseif (in_array($shipment->status, [\App\Enums\ShipmentStatus::Dispatched, \App\Enums\ShipmentStatus::InTransit], true))
                                             @if (\Illuminate\Support\Facades\Route::has('admin.shipments.deliver'))
-                                                <form method="POST" action="{{ route('admin.shipments.deliver', $shipment) }}">
+                                                <form
+                                                    method="POST"
+                                                    action="{{ route('admin.shipments.deliver', $shipment) }}"
+                                                    data-confirm-state
+                                                    data-confirm-title="Xác nhận đã giao vận đơn"
+                                                    data-confirm-message="Xác nhận vận đơn {{ $shipment->shipment_code }} đã giao thành công tới người nhận?"
+                                                    data-confirm-action="Xác nhận đã giao"
+                                                    data-confirm-variant="primary"
+                                                >
                                                     @csrf
                                                     <x-admin.button type="submit" variant="primary" size="sm">Xác nhận đã giao</x-admin.button>
                                                 </form>
                                             @endif
                                             @if (\Illuminate\Support\Facades\Route::has('admin.shipments.fail'))
-                                                <form method="POST" action="{{ route('admin.shipments.fail', $shipment) }}" class="flex flex-wrap gap-2 items-center">
+                                                <form
+                                                    method="POST"
+                                                    action="{{ route('admin.shipments.fail', $shipment) }}"
+                                                    data-confirm-state
+                                                    data-confirm-title="Ghi nhận vận đơn giao thất bại"
+                                                    data-confirm-message="Xác nhận đánh dấu vận đơn {{ $shipment->shipment_code }} giao hàng thất bại? Kiện hàng sẽ cần tiếp nhận hoàn kho nếu không giao lại."
+                                                    data-confirm-action="Xác nhận giao thất bại"
+                                                    data-confirm-variant="danger"
+                                                    class="flex flex-wrap gap-2 items-center"
+                                                >
                                                     @csrf
                                                     <input
                                                         type="text"
@@ -495,7 +531,16 @@
                     @endif
 
                     @if (\Illuminate\Support\Facades\Route::has('admin.shipments.receive-return') && in_array($order->status, [\App\Enums\OrderStatus::DeliveryFailed, \App\Enums\OrderStatus::Delivered, \App\Enums\OrderStatus::Completed], true))
-                        <form method="POST" action="{{ route('admin.shipments.receive-return', $order) }}" class="mt-4 pt-4 border-t border-[#E5E5EA] flex flex-col gap-3">
+                        <form
+                            method="POST"
+                            action="{{ route('admin.shipments.receive-return', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Lập phiếu tiếp nhận hàng hoàn về kho"
+                            data-confirm-message="Xác nhận tiếp nhận hàng hoàn của đơn hàng {{ $order->order_code }}? Chỉ số lượng bán lại được mới được cộng lại vào tồn kho lô FIFO gốc; hàng hư hỏng được ghi nhận tách biệt."
+                            data-confirm-action="Lập phiếu hoàn kho"
+                            data-confirm-variant="primary"
+                            class="mt-4 pt-4 border-t border-[#E5E5EA] flex flex-col gap-3"
+                        >
                             @csrf
                             <h3 class="text-sm font-semibold text-[#1C1C1E]">Tiếp nhận hàng hoàn về kho</h3>
                             <p class="text-xs text-[#636366]">
@@ -652,7 +697,16 @@
             <x-admin.content-card title="Xử lý đơn hàng" heading-id="order-actions-heading">
                 <div class="flex flex-col gap-3">
                     @if ($canConfirm)
-                        <form method="POST" action="{{ route('admin.orders.confirm', $order) }}" class="flex flex-col gap-2">
+                        <form
+                            method="POST"
+                            action="{{ route('admin.orders.confirm', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Xác nhận đơn hàng"
+                            data-confirm-message="Chuyển đơn hàng {{ $order->order_code }} sang trạng thái Đã xác nhận và ghi nhận vào lịch sử xử lý?"
+                            data-confirm-action="Xác nhận đơn hàng"
+                            data-confirm-variant="primary"
+                            class="flex flex-col gap-2"
+                        >
                             @csrf
                             <label for="confirm-note" class="text-xs font-medium text-[#636366]">Ghi chú xác nhận (tùy chọn)</label>
                             <input
@@ -670,7 +724,16 @@
                     @endif
 
                     @if ($canProcess)
-                        <form method="POST" action="{{ route('admin.orders.process', $order) }}" class="flex flex-col gap-2">
+                        <form
+                            method="POST"
+                            action="{{ route('admin.orders.process', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Chuyển sang Đang chuẩn bị hàng"
+                            data-confirm-message="Chuyển đơn hàng {{ $order->order_code }} sang trạng thái Đang chuẩn bị hàng để đóng gói xuất kho?"
+                            data-confirm-action="Bắt đầu chuẩn bị hàng"
+                            data-confirm-variant="primary"
+                            class="flex flex-col gap-2"
+                        >
                             @csrf
                             <input
                                 type="text"
@@ -690,6 +753,11 @@
                         <form
                             method="POST"
                             action="{{ route('admin.orders.mark-consolidated', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Xác nhận đã gom đủ hàng"
+                            data-confirm-message="Xác nhận đã gom đủ tồn kho cho đơn hàng {{ $order->order_code }} tại kho xuất đã chọn? Đơn hàng sẽ được mở khóa để tạo vận đơn và giao hàng."
+                            data-confirm-action="Xác nhận đã gom đủ"
+                            data-confirm-variant="primary"
                             class="p-3 rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] flex flex-col gap-2"
                         >
                             @csrf
@@ -714,7 +782,16 @@
                     @endif
 
                     @if ($canShip)
-                        <form method="POST" action="{{ route('admin.orders.ship', $order) }}" class="flex flex-col gap-2">
+                        <form
+                            method="POST"
+                            action="{{ route('admin.orders.ship', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Chuyển sang Đang giao hàng"
+                            data-confirm-message="Xác nhận chuyển đơn hàng {{ $order->order_code }} sang trạng thái Đang giao hàng?"
+                            data-confirm-action="Chuyển Đang giao hàng"
+                            data-confirm-variant="primary"
+                            class="flex flex-col gap-2"
+                        >
                             @csrf
                             <input
                                 type="text"
@@ -731,7 +808,16 @@
                     @endif
 
                     @if ($canDeliver)
-                        <form method="POST" action="{{ route('admin.orders.deliver', $order) }}" class="flex flex-col gap-2">
+                        <form
+                            method="POST"
+                            action="{{ route('admin.orders.deliver', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Đánh dấu đơn hàng Đã giao hàng"
+                            data-confirm-message="Xác nhận đơn hàng {{ $order->order_code }} đã được giao thành công tới người nhận?"
+                            data-confirm-action="Xác nhận đã giao"
+                            data-confirm-variant="primary"
+                            class="flex flex-col gap-2"
+                        >
                             @csrf
                             <input
                                 type="text"
@@ -751,6 +837,11 @@
                         <form
                             method="POST"
                             action="{{ route('admin.orders.delivery-failed', $order) }}"
+                            data-confirm-state
+                            data-confirm-title="Ghi nhận giao hàng thất bại"
+                            data-confirm-message="Xác nhận chuyển đơn hàng {{ $order->order_code }} sang trạng thái Giao hàng thất bại? Đơn hàng sẽ chuyển sang quy trình xử lý hoàn hàng về kho."
+                            data-confirm-action="Xác nhận giao thất bại"
+                            data-confirm-variant="danger"
                             class="pt-3 border-t border-[#E5E5EA] flex flex-col gap-2"
                         >
                             @csrf
@@ -771,7 +862,16 @@
 
                     @if ($canComplete)
                         @if ($isPaid)
-                            <form method="POST" action="{{ route('admin.orders.complete', $order) }}" class="flex flex-col gap-2">
+                            <form
+                                method="POST"
+                                action="{{ route('admin.orders.complete', $order) }}"
+                                data-confirm-state
+                                data-confirm-title="Hoàn tất đơn hàng"
+                                data-confirm-message="Xác nhận hoàn tất đơn hàng {{ $order->order_code }}? Sau khi hoàn tất, đơn hàng sẽ ở trạng thái kết thúc và không thể chuyển tiếp thêm."
+                                data-confirm-action="Hoàn tất đơn hàng"
+                                data-confirm-variant="primary"
+                                class="flex flex-col gap-2"
+                            >
                                 @csrf
                                 <x-admin.button type="submit" variant="primary" size="sm">
                                     Hoàn tất đơn hàng
@@ -788,7 +888,11 @@
                         <form
                             method="POST"
                             action="{{ route('admin.orders.cancel', $order) }}"
-                            onsubmit="return confirm('Xác nhận hủy đơn hàng {{ $order->order_code }}? Tồn kho sách in (nếu đã trừ) sẽ được tự động hoàn trả.');"
+                            data-confirm-state
+                            data-confirm-title="Hủy đơn hàng &amp; hoàn kho"
+                            data-confirm-message="Xác nhận hủy đơn hàng {{ $order->order_code }}? Tồn kho sách in (nếu đã trừ) sẽ được tự động hoàn trả và trạng thái đơn sẽ chuyển sang Đã hủy."
+                            data-confirm-action="Xác nhận hủy đơn"
+                            data-confirm-variant="danger"
                             class="pt-3 border-t border-[#E5E5EA] flex flex-col gap-2"
                         >
                             @csrf

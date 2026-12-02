@@ -37,7 +37,10 @@ class PurchaseOrderController extends Controller
     ) {}
 
     /**
-     * Hiển thị danh sách đơn đặt mua hàng kèm bộ lọc trạng thái và nhà cung cấp.
+     * Hiển thị danh sách đơn đặt mua hàng kèm 4 thẻ thống kê KPI thực tế và bộ lọc.
+     *
+     * Entry point: GET /quan-tri/thu-mua (`admin.procurement.index`)
+     * Next step: Truy vấn tổng hợp PurchaseOrder + ProcurementService::paginatePurchaseOrders() -> `admin.procurement.index`
      */
     public function index(Request $request): View
     {
@@ -49,9 +52,31 @@ class PurchaseOrderController extends Controller
             'supplier_id' => trim((string) $request->query('supplier_id', '')),
         ];
 
+        $kpiRow = PurchaseOrder::query()
+            ->selectRaw('COUNT(*) as total_count')
+            ->selectRaw('SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as pending_supplier_count', [
+                PurchaseOrderStatus::Submitted->value,
+            ])
+            ->selectRaw('SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END) as receiving_ready_count', [
+                PurchaseOrderStatus::SupplierConfirmed->value,
+                PurchaseOrderStatus::PartiallyReceived->value,
+            ])
+            ->selectRaw('COALESCE(SUM(CASE WHEN status <> ? THEN total_amount_vnd ELSE 0 END), 0) as active_total_amount_vnd', [
+                PurchaseOrderStatus::Cancelled->value,
+            ])
+            ->first();
+
+        $kpiSummary = [
+            'total_count' => (int) ($kpiRow?->total_count ?? 0),
+            'pending_supplier_count' => (int) ($kpiRow?->pending_supplier_count ?? 0),
+            'receiving_ready_count' => (int) ($kpiRow?->receiving_ready_count ?? 0),
+            'total_amount_vnd' => (int) ($kpiRow?->active_total_amount_vnd ?? 0),
+        ];
+
         return view('admin.procurement.index', [
             'purchaseOrders' => $this->procurementService->paginatePurchaseOrders($filters),
             'filters' => $filters,
+            'kpiSummary' => $kpiSummary,
             'statusOptions' => PurchaseOrderStatus::cases(),
             'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'code', 'name']),
         ]);
@@ -59,8 +84,11 @@ class PurchaseOrderController extends Controller
 
     /**
      * Hiển thị biểu mẫu lập Đơn đặt mua hàng mới về Kho trung tâm.
+     *
+     * Entry point: GET /quan-tri/thu-mua/tao-moi (`admin.procurement.create`)
+     * Next step: Khôi phục `old('items')` thành `initialRows` cho Alpine `adminPurchaseOrderForm` -> `admin.procurement.create`
      */
-    public function create(): View
+    public function create(Request $request): View
     {
         Gate::authorize('manage', Supplier::class);
 
@@ -81,10 +109,26 @@ class PurchaseOrderController extends Controller
             ->orderBy('id')
             ->get();
 
+        $rawOldItems = $request->old('items');
+        $initialRows = is_array($rawOldItems) && $rawOldItems !== []
+            ? array_values(array_map(static fn (mixed $item): array => [
+                'book_edition_id' => (string) (is_array($item) ? ($item['book_edition_id'] ?? '') : ''),
+                'ordered_quantity' => is_array($item) && isset($item['ordered_quantity']) && $item['ordered_quantity'] !== ''
+                    ? (int) $item['ordered_quantity']
+                    : 10,
+                'unit_cost_vnd' => is_array($item) && isset($item['unit_cost_vnd']) && $item['unit_cost_vnd'] !== ''
+                    ? (int) $item['unit_cost_vnd']
+                    : 50000,
+            ], $rawOldItems))
+            : [
+                ['book_edition_id' => '', 'ordered_quantity' => 10, 'unit_cost_vnd' => 50000],
+            ];
+
         return view('admin.procurement.create', [
             'centralWarehouse' => $centralWarehouse,
             'suppliers' => $suppliers,
             'printedEditions' => $printedEditions,
+            'initialRows' => $initialRows,
         ]);
     }
 

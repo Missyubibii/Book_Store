@@ -1,6 +1,9 @@
 {{--
     Danh sách Đơn đặt mua hàng (PO) — Book_Store Liquid White
-    Entry point: GET /quan-tri/thu-mua (`admin.procurement.index`)
+    - Entry point: GET /quan-tri/thu-mua (`admin.procurement.index`) -> `PurchaseOrderController::index`
+    - Luồng hiển thị:
+      4 thẻ KPI thực tế (`kpiSummary`) + Bảng toàn chiều rộng + Thanh lọc + Phân trang `<x-admin.pagination>`
+      Nút "Tạo đơn nhập hàng" điều hướng tới `admin.procurement.create`.
 --}}
 @extends('layouts.admin')
 
@@ -8,6 +11,10 @@
 @section('header_title', 'Thu mua & Nhập kho')
 
 @section('content')
+@php
+    $hasActiveFilters = $filters['search'] !== '' || $filters['status'] !== '' || $filters['supplier_id'] !== '';
+@endphp
+
 <div class="bs-ad-dashboard-canvas">
     <x-admin.page-header
         title="Đơn đặt mua hàng (PO)"
@@ -21,11 +28,73 @@
             </nav>
         </x-slot:breadcrumb>
         <x-slot:actions>
-            <a href="{{ route('admin.procurement.create') }}" class="bs-ad-btn bs-ad-btn-primary min-h-[44px]">
-                Lập đơn đặt mua mới
-            </a>
+            <x-admin.button variant="primary" size="sm" :href="route('admin.procurement.create')">
+                Tạo đơn nhập hàng
+            </x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
+
+    {{-- 4 thẻ KPI tổng hợp từ dữ liệu thực tế PurchaseOrder --}}
+    <div class="bs-ad-kpi-grid" aria-label="Thống kê đơn đặt mua hàng">
+        <x-admin.kpi-card
+            label="Tổng đơn đặt mua"
+            :value="number_format($kpiSummary['total_count'], 0, ',', '.')"
+            subtext="Toàn bộ đơn PO đã khởi tạo"
+            variant="blue"
+        >
+            <x-slot:icon>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="16" y1="13" x2="8" y2="13"/>
+                    <line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Chờ NCC xác nhận"
+            :value="number_format($kpiSummary['pending_supplier_count'], 0, ',', '.')"
+            subtext="Đơn đã gửi sang nhà cung cấp"
+            variant="amber"
+        >
+            <x-slot:icon>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <polyline points="12 6 12 12 16 14"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Sẵn sàng / Đang nhập kho"
+            :value="number_format($kpiSummary['receiving_ready_count'], 0, ',', '.')"
+            subtext="NCC đã xác nhận hoặc nhận một phần"
+            variant="purple"
+        >
+            <x-slot:icon>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                    <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                    <line x1="12" y1="22.08" x2="12" y2="12"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Tổng giá trị đặt mua"
+            :value="\App\Support\Formatters::formatVnd($kpiSummary['total_amount_vnd'])"
+            subtext="Không bao gồm các đơn đã hủy"
+            variant="green"
+        >
+            <x-slot:icon>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="1" x2="12" y2="23"/>
+                    <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
+    </div>
 
     <x-admin.content-card title="Danh sách đơn đặt mua hàng" heading-id="po-list-heading">
         <x-slot:headerActions>
@@ -61,43 +130,61 @@
                 @endforeach
             </x-admin.filter-select>
 
-            <button type="submit" class="bs-ad-btn bs-ad-btn-primary min-h-[44px]">Lọc</button>
-            @if ($filters['search'] !== '' || $filters['status'] !== '' || $filters['supplier_id'] !== '')
-                <a href="{{ route('admin.procurement.index') }}" class="bs-ad-btn bs-ad-btn-secondary min-h-[44px]">Đặt lại</a>
-            @endif
+            <x-slot:actions>
+                @if ($hasActiveFilters)
+                    <x-admin.button variant="secondary" size="sm" :href="route('admin.procurement.index')">
+                        Đặt lại
+                    </x-admin.button>
+                @endif
+                <x-admin.button type="submit" variant="primary" size="sm">
+                    Lọc
+                </x-admin.button>
+            </x-slot:actions>
         </x-admin.filter-toolbar>
 
         @if ($purchaseOrders->isEmpty())
             <x-admin.empty-state
                 title="Chưa có đơn đặt mua nào"
-                description="Hãy tạo đơn đặt mua hàng đầu tiên để nhập sách in về Kho trung tâm và ghi nhận giá vốn FIFO."
-            />
+                :description="$hasActiveFilters
+                    ? 'Không tìm thấy đơn đặt mua hàng nào khớp với tiêu chí lọc hiện tại.'
+                    : 'Hãy nhấn nút Tạo đơn nhập hàng để lập đơn đặt mua sách in đầu tiên về Kho trung tâm và ghi nhận giá vốn FIFO.'"
+            >
+                @if ($hasActiveFilters)
+                    <x-admin.button variant="secondary" size="sm" :href="route('admin.procurement.index')">
+                        Đặt lại bộ lọc
+                    </x-admin.button>
+                @else
+                    <x-admin.button variant="primary" size="sm" :href="route('admin.procurement.create')">
+                        Tạo đơn nhập hàng
+                    </x-admin.button>
+                @endif
+            </x-admin.empty-state>
         @else
-            <div class="overflow-x-auto">
-                <table class="bs-ad-table w-full text-left">
+            <div class="bs-ad-table-wrap">
+                <table class="bs-ad-table">
                     <thead>
                         <tr>
-                            <th>Mã PO</th>
-                            <th>Nhà cung cấp</th>
-                            <th>Kho tiếp nhận</th>
-                            <th>Tổng giá trị</th>
-                            <th>Trạng thái</th>
-                            <th>Ngày tạo</th>
-                            <th class="text-right">Thao tác</th>
+                            <th>MÃ PO</th>
+                            <th>NHÀ CUNG CẤP</th>
+                            <th>KHO TIẾP NHẬN</th>
+                            <th>TỔNG GIÁ TRỊ</th>
+                            <th>TRẠNG THÁI</th>
+                            <th>NGÀY TẠO</th>
+                            <th class="bs-ad-th-action">THAO TÁC</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach ($purchaseOrders as $po)
                             <tr>
-                                <td class="font-semibold text-[#1C1C1E]">
-                                    <div>{{ $po->po_code }}</div>
-                                    <div class="text-xs font-normal text-[#6E6E73]">
+                                <td class="whitespace-nowrap">
+                                    <div class="font-semibold text-[#1C1C1E]">{{ $po->po_code }}</div>
+                                    <div class="bs-ad-muted-meta">
                                         {{ $po->items_count }} dòng · {{ $po->goods_receipts_count }} phiếu nhập
                                     </div>
                                 </td>
                                 <td class="min-w-[160px]">
                                     <div class="font-medium text-[#1C1C1E] break-words">{{ $po->supplier?->name ?? '—' }}</div>
-                                    <div class="text-xs text-[#6E6E73]">{{ $po->supplier?->code }}</div>
+                                    <div class="bs-ad-muted-meta">{{ $po->supplier?->code }}</div>
                                 </td>
                                 <td class="text-sm text-[#3A3A3C]">
                                     {{ $po->warehouseBranch?->name ?? 'Kho trung tâm' }}
@@ -113,10 +200,10 @@
                                 <td class="text-sm text-[#6E6E73] whitespace-nowrap">
                                     {{ \App\Support\Formatters::formatDateTime($po->created_at) }}
                                 </td>
-                                <td class="text-right">
-                                    <a href="{{ route('admin.procurement.show', $po) }}" class="bs-ad-btn bs-ad-btn-secondary min-h-[44px]">
+                                <td class="bs-ad-td-action">
+                                    <x-admin.button variant="secondary" size="sm" :href="route('admin.procurement.show', $po)">
                                         Chi tiết
-                                    </a>
+                                    </x-admin.button>
                                 </td>
                             </tr>
                         @endforeach
@@ -124,9 +211,7 @@
                 </table>
             </div>
 
-            <div class="mt-4">
-                {{ $purchaseOrders->links() }}
-            </div>
+            <x-admin.pagination :paginator="$purchaseOrders" />
         @endif
     </x-admin.content-card>
 </div>

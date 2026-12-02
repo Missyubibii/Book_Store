@@ -57,6 +57,23 @@ class InventoryController extends Controller
         $canManageUnallocated = $this->authorization->isEffectiveSuperAdmin($request->user())
             || $this->authorization->canAccessCentralWarehouse($request->user());
 
+        $rawBranchId = trim((string) $request->query('branch_id', ''));
+        $selectedBranchId = null;
+        if ($rawBranchId === 'unallocated') {
+            abort_unless(
+                $canManageUnallocated,
+                403,
+                'Bạn không có quyền xem tồn kho đầu kỳ chưa phân bổ.',
+            );
+            $selectedBranchId = 'unallocated';
+        } elseif ($rawBranchId !== '' && is_numeric($rawBranchId) && (int) $rawBranchId > 0) {
+            $branchIdInt = (int) $rawBranchId;
+            if ($accessibleBranchIds !== null && ! in_array($branchIdInt, $accessibleBranchIds, true)) {
+                abort(403, 'Bạn không có quyền xem tồn kho của chi nhánh này.');
+            }
+            $selectedBranchId = $branchIdInt;
+        }
+
         $stockStatus = trim((string) $request->query('stock_status', 'all'));
         if (! in_array($stockStatus, ['all', 'in_stock', 'low_stock', 'out_of_stock'], true)) {
             $stockStatus = 'all';
@@ -65,6 +82,24 @@ class InventoryController extends Controller
         $filters = [
             'search' => trim((string) $request->query('search', '')),
             'stock_status' => $stockStatus,
+            'branch_id' => $selectedBranchId,
+        ];
+
+        $lotOrigin = trim((string) $request->query('lot_origin', ''));
+        if ($lotOrigin !== '' && InventoryLotOrigin::tryFrom($lotOrigin) === null) {
+            $lotOrigin = '';
+        }
+
+        $lotStatus = trim((string) $request->query('lot_status', 'all'));
+        if (! in_array($lotStatus, ['all', 'available', 'reserved', 'depleted', 'active'], true)) {
+            $lotStatus = 'all';
+        }
+
+        $lotFilters = [
+            'lot_search' => trim((string) $request->query('lot_search', '')),
+            'lot_origin' => $lotOrigin,
+            'lot_status' => $lotStatus,
+            'branch_id' => $selectedBranchId,
         ];
 
         $physicalEditionOptions = BookEdition::query()
@@ -74,7 +109,8 @@ class InventoryController extends Controller
             ->orderBy('id')
             ->get(['id', 'book_id', 'edition_label', 'sku', 'stock_quantity', 'price_vnd']);
 
-        $editions = $this->inventoryService->paginatePhysicalEditions($filters, 15);
+        $editions = $this->inventoryService->paginatePhysicalEditions($filters, 7, 'stock_page');
+        $fifoLots = $this->warehouseService->paginateFifoLots($lotFilters, 7, 'lot_page', $accessibleBranchIds);
 
         $activeBranches = Branch::query()
             ->where('status', BranchStatus::Active->value)
@@ -87,6 +123,7 @@ class InventoryController extends Controller
         $unallocatedLots = collect();
         $inTransitUnits = 0;
         $unallocatedUnits = 0;
+        $branchEditionStockMap = [];
 
         if (Schema::hasTable('inventory_lots')) {
             $inTransitUnits = $this->warehouseService->getTotalInTransitUnits();
@@ -107,6 +144,21 @@ class InventoryController extends Controller
                 ];
             }
 
+            if (is_int($selectedBranchId)) {
+                $editionIds = $editions->getCollection()->pluck('id')->all();
+                if ($editionIds !== []) {
+                    $branchEditionStockMap = InventoryLot::query()
+                        ->where('branch_id', $selectedBranchId)
+                        ->whereIn('book_edition_id', $editionIds)
+                        ->where('remaining_quantity', '>', 0)
+                        ->selectRaw('book_edition_id, COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty')
+                        ->groupBy('book_edition_id')
+                        ->pluck('available_qty', 'book_edition_id')
+                        ->map(static fn ($qty): int => (int) $qty)
+                        ->all();
+                }
+            }
+
             if ($canManageUnallocated) {
                 $unallocatedLots = InventoryLot::query()
                     ->with(['bookEdition.book:id,title'])
@@ -119,6 +171,11 @@ class InventoryController extends Controller
                     ->get();
             }
         }
+
+        $reservedUnits = $this->warehouseService->getTotalReservedUnits(
+            $accessibleBranchIds,
+            is_int($selectedBranchId) ? $selectedBranchId : null,
+        );
 
         $recentMovements = $accessibleBranchIds !== null && Schema::hasColumn('inventory_movements', 'branch_id')
             ? InventoryMovement::query()
@@ -140,6 +197,13 @@ class InventoryController extends Controller
             'unallocatedLots' => $unallocatedLots,
             'inTransitUnits' => $inTransitUnits,
             'unallocatedUnits' => $unallocatedUnits,
+            'selectedBranchId' => $selectedBranchId,
+            'branchEditionStockMap' => $branchEditionStockMap,
+            'fifoLots' => $fifoLots,
+            'lotFilters' => $lotFilters,
+            'lotOrigins' => InventoryLotOrigin::cases(),
+            'reservedUnits' => $reservedUnits,
+            'canManageUnallocated' => $canManageUnallocated,
         ]);
     }
 

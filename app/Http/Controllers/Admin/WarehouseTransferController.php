@@ -12,12 +12,14 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StockTransferRequest;
 use App\Models\BookEdition;
 use App\Models\Branch;
+use App\Models\InventoryLot;
 use App\Models\StockTransfer;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Inventory\WarehouseInventoryService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Điều phối HTTP cho quản trị Điều chuyển tồn kho nội bộ qua Kho trung tâm (Module 08).
@@ -83,7 +85,10 @@ class WarehouseTransferController extends Controller
      */
     public function create(Request $request): View
     {
-        $this->ensureCanAccessCommerceTransfers($request);
+        $accessibleBranchIds = $this->ensureCanAccessCommerceTransfers($request);
+        $hasNetworkScope = $accessibleBranchIds === null
+            || $this->authorization->isEffectiveSuperAdmin($request->user())
+            || $this->authorization->canAccessCentralWarehouse($request->user());
 
         $branches = Branch::query()
             ->where('status', BranchStatus::Active->value)
@@ -91,18 +96,160 @@ class WarehouseTransferController extends Controller
             ->orderBy('name')
             ->get();
 
+        $centralWarehouse = $branches->first(static fn (Branch $b): bool => $b->isCentralWarehouse());
+        $retailBranches = $branches
+            ->filter(static function (Branch $b) use ($hasNetworkScope, $accessibleBranchIds): bool {
+                if ($b->isCentralWarehouse()) {
+                    return false;
+                }
+
+                return $hasNetworkScope || in_array((int) $b->id, $accessibleBranchIds ?? [], true);
+            })
+            ->values();
+
         $editions = BookEdition::query()
-            ->with('book:id,title')
+            ->with('book')
             ->where('format', BookFormat::Printed->value)
             ->orderBy('book_id')
             ->orderBy('id')
             ->get(['id', 'book_id', 'edition_label', 'sku', 'stock_quantity']);
 
+        $editionCatalog = $editions->map(static fn (BookEdition $ed): array => [
+            'id' => (int) $ed->id,
+            'title' => $ed->book?->title ?? 'Tác phẩm #'.$ed->book_id,
+            'edition_label' => (string) $ed->edition_label,
+            'sku' => (string) $ed->sku,
+            'cover_url' => $ed->book?->coverUrl(),
+        ])->values()->all();
+
+        $branchStockMap = [];
+        if (Schema::hasTable('inventory_lots')) {
+            $lotRows = InventoryLot::query()
+                ->whereNotNull('branch_id')
+                ->where('remaining_quantity', '>', 0)
+                ->selectRaw('branch_id, book_edition_id, COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty')
+                ->groupBy('branch_id', 'book_edition_id')
+                ->get();
+
+            foreach ($lotRows as $row) {
+                $qty = (int) ($row->available_qty ?? 0);
+                if ($qty <= 0) {
+                    continue;
+                }
+                $branchStockMap[(int) $row->branch_id][(int) $row->book_edition_id] = $qty;
+            }
+        }
+
+        $centralId = $centralWarehouse !== null ? (int) $centralWarehouse->id : null;
+        $canUseTwoLeg = $centralWarehouse !== null && $retailBranches->count() >= 2;
+
+        $oldSourceRaw = $request->old('source_branch_id');
+        $oldDestRaw = $request->old('destination_branch_id');
+        $oldSourceId = is_numeric($oldSourceRaw) ? (int) $oldSourceRaw : null;
+        $oldDestId = is_numeric($oldDestRaw) ? (int) $oldDestRaw : null;
+
+        $oldMode = $request->old('transfer_mode');
+        if ($canUseTwoLeg && $oldMode === 'two_leg') {
+            $initialMode = 'two_leg';
+        } elseif ($canUseTwoLeg && $oldMode !== 'single' && $oldSourceId !== null && $oldDestId !== null && $oldSourceId !== $centralId && $oldDestId !== $centralId) {
+            $initialMode = 'two_leg';
+        } else {
+            $initialMode = 'single';
+        }
+
+        $oldDirection = $request->old('transfer_direction');
+        if (in_array($oldDirection, ['central_to_branch', 'branch_to_central'], true)) {
+            $initialDirection = $oldDirection;
+        } elseif ($centralId !== null && $oldDestId === $centralId && $oldSourceId !== $centralId) {
+            $initialDirection = 'branch_to_central';
+        } else {
+            $initialDirection = 'central_to_branch';
+        }
+
+        $initialRetailBranchId = '';
+        $initialTwoLegSourceId = '';
+        $initialTwoLegDestId = '';
+
+        if ($initialMode === 'two_leg') {
+            if ($oldSourceId !== null && $oldSourceId !== $centralId) {
+                $initialTwoLegSourceId = (string) $oldSourceId;
+            }
+            if ($oldDestId !== null && $oldDestId !== $centralId) {
+                $initialTwoLegDestId = (string) $oldDestId;
+            }
+        } else {
+            $candidateRetail = $initialDirection === 'branch_to_central' ? $oldSourceId : $oldDestId;
+            if ($candidateRetail !== null && $candidateRetail !== $centralId) {
+                $initialRetailBranchId = (string) $candidateRetail;
+            }
+        }
+
+        $initialEffectiveSourceId = $initialMode === 'two_leg'
+            ? $initialTwoLegSourceId
+            : ($initialDirection === 'central_to_branch' ? (string) ($centralId ?? '') : $initialRetailBranchId);
+
+        $initialEffectiveDestId = $initialMode === 'two_leg'
+            ? $initialTwoLegDestId
+            : ($initialDirection === 'central_to_branch' ? $initialRetailBranchId : (string) ($centralId ?? ''));
+
+        $oldItems = $request->old('items');
+        $initialRows = [];
+        if (is_array($oldItems)) {
+            foreach ($oldItems as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $initialRows[] = [
+                    'book_edition_id' => isset($item['book_edition_id']) ? (string) $item['book_edition_id'] : '',
+                    'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
+                ];
+            }
+        }
+        if ($initialRows === []) {
+            $initialRows = [
+                ['book_edition_id' => '', 'quantity' => 1],
+            ];
+        }
+
+        $transferFormConfig = [
+            'initialMode' => $initialMode,
+            'initialDirection' => $initialDirection,
+            'centralBranchId' => $centralId !== null ? (string) $centralId : '',
+            'centralBranchName' => $centralWarehouse?->name ?? 'Kho Trung tâm Book_Store',
+            'centralBranchCode' => $centralWarehouse?->code ?? '',
+            'canUseTwoLeg' => $canUseTwoLeg,
+            'retailBranches' => $retailBranches->map(static fn (Branch $b): array => [
+                'id' => (int) $b->id,
+                'name' => (string) $b->name,
+                'code' => (string) $b->code,
+            ])->values()->all(),
+            'initialRetailBranchId' => $initialRetailBranchId,
+            'initialTwoLegSourceId' => $initialTwoLegSourceId,
+            'initialTwoLegDestId' => $initialTwoLegDestId,
+            'singleAction' => route('admin.transfers.store'),
+            'twoLegAction' => route('admin.transfers.store-branch-to-branch'),
+            'editions' => $editionCatalog,
+            'branchStockMap' => (object) $branchStockMap,
+            'initialRows' => $initialRows,
+        ];
+
         return view('admin.transfers.create', [
             'branches' => $branches,
-            'retailBranches' => $branches->filter(static fn (Branch $b): bool => ! $b->isCentralWarehouse())->values(),
-            'centralWarehouse' => $branches->first(static fn (Branch $b): bool => $b->isCentralWarehouse()),
+            'retailBranches' => $retailBranches,
+            'centralWarehouse' => $centralWarehouse,
             'editions' => $editions,
+            'editionCatalog' => $editionCatalog,
+            'canUseTwoLeg' => $canUseTwoLeg,
+            'initialMode' => $initialMode,
+            'initialDirection' => $initialDirection,
+            'initialRetailBranchId' => $initialRetailBranchId,
+            'initialTwoLegSourceId' => $initialTwoLegSourceId,
+            'initialTwoLegDestId' => $initialTwoLegDestId,
+            'initialEffectiveSourceId' => $initialEffectiveSourceId,
+            'initialEffectiveDestId' => $initialEffectiveDestId,
+            'initialRows' => $initialRows,
+            'branchStockMap' => $branchStockMap,
+            'transferFormConfig' => $transferFormConfig,
             'defaultLinkedOrderId' => $request->query('linked_order_id'),
         ]);
     }

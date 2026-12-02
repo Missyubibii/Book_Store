@@ -1126,18 +1126,35 @@ class OrderInventoryService
     }
 
     /**
-     * Phân trang danh sách phiên bản sách in kèm tìm kiếm và lọc theo tình trạng tồn kho.
+     * Phân trang danh sách phiên bản sách in kèm tìm kiếm và lọc theo tình trạng tồn kho, địa điểm kho.
      *
-     * @param  array{search?: string, stock_status?: string}  $filters
+     * @param  array{search?: string, stock_status?: string, branch_id?: int|string|null}  $filters
      */
-    public function paginatePhysicalEditions(array $filters = [], int $perPage = 15): LengthAwarePaginator
+    public function paginatePhysicalEditions(array $filters = [], int $perPage = 15, string $pageName = 'page'): LengthAwarePaginator
     {
         $search = trim((string) ($filters['search'] ?? ''));
         $stockStatus = trim((string) ($filters['stock_status'] ?? 'all'));
+        $rawBranchId = $filters['branch_id'] ?? null;
+        $isUnallocated = $rawBranchId === 'unallocated';
+        $branchId = ! $isUnallocated && is_numeric($rawBranchId) && (int) $rawBranchId > 0
+            ? (int) $rawBranchId
+            : null;
+        $hasLotsTable = ($isUnallocated || $branchId !== null) && Schema::hasTable('inventory_lots');
 
         return BookEdition::query()
             ->with(['book.authors', 'book.publisher'])
             ->where('format', BookFormat::Printed->value)
+            ->when($hasLotsTable && $branchId !== null, static function (Builder $query) use ($branchId): void {
+                $query->whereIn('id', InventoryLot::query()
+                    ->select('book_edition_id')
+                    ->where('branch_id', $branchId));
+            })
+            ->when($hasLotsTable && $isUnallocated, static function (Builder $query): void {
+                $query->whereIn('id', InventoryLot::query()
+                    ->select('book_edition_id')
+                    ->whereNull('branch_id')
+                    ->where('remaining_quantity', '>', 0));
+            })
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $like = '%'.$search.'%';
                 $query->where(function (Builder $nested) use ($like): void {
@@ -1165,7 +1182,7 @@ class OrderInventoryService
             ->orderBy('stock_quantity', 'asc')
             ->orderByDesc('updated_at')
             ->orderBy('id', 'asc')
-            ->paginate($perPage)
+            ->paginate($perPage, ['*'], $pageName)
             ->withQueryString();
     }
 

@@ -647,5 +647,26 @@
             </footer>
         </div>
     </div>
+
+    {{-- Modal xác nhận chuẩn hóa toàn cục cho các thao tác thay đổi trạng thái nghiệp vụ Quản trị --}}
+    <x-admin.modal
+        id="admin-state-confirm-modal"
+        title="Xác nhận thay đổi trạng thái"
+        size="md"
+        :open="false"
+    >
+        <p class="text-sm text-[#3A3A3C] leading-relaxed break-words" data-state-confirm-message>
+            Bạn có chắc chắn muốn thực hiện thao tác này?
+        </p>
+
+        <x-slot:footer>
+            <x-admin.button type="button" variant="secondary" size="sm" data-ui-modal-close data-state-confirm-cancel>
+                Hủy bỏ
+            </x-admin.button>
+            <x-admin.button type="button" variant="primary" size="sm" data-state-confirm-submit>
+                Xác nhận
+            </x-admin.button>
+        </x-slot:footer>
+    </x-admin.modal>
 </body>
 </html>

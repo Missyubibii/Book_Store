@@ -100,6 +100,11 @@
                     action="{{ route('admin.accounts.customer.status', $customer) }}"
                     @class(['bs-ad-confirm-box', 'bs-hidden' => ! $statusConfirmHasErrors])
                     data-confirm-panel
+                    data-confirm-state
+                    data-confirm-title="{{ $isCustomerActive ? 'Khóa tài khoản khách hàng' : 'Khôi phục tài khoản khách hàng' }}"
+                    data-confirm-message="{{ $isCustomerActive ? 'Xác nhận đình chỉ tài khoản khách hàng ' . $customer->name . '? Khách hàng sẽ không thể đăng nhập hoặc thực hiện giao dịch cho đến khi được mở khóa lại.' : 'Xác nhận khôi phục hoạt động bình thường cho tài khoản khách hàng ' . $customer->name . '?' }}"
+                    data-confirm-action="{{ $isCustomerActive ? 'Xác nhận khóa tài khoản' : 'Xác nhận mở khóa' }}"
+                    data-confirm-variant="{{ $isCustomerActive ? 'danger' : 'primary' }}"
                     aria-hidden="{{ $statusConfirmHasErrors ? 'false' : 'true' }}"
                 >
                     @csrf

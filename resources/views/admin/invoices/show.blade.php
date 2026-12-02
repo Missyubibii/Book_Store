@@ -178,7 +178,11 @@
                 <form
                     method="POST"
                     action="{{ route('admin.invoices.cancel', $invoice) }}"
-                    onsubmit="return confirm('Xác nhận hủy hóa đơn {{ $invoice->invoice_number }}? Bản ghi vẫn được lưu trong lịch sử với trạng thái Đã hủy.');"
+                    data-confirm-state
+                    data-confirm-title="Hủy hóa đơn thương mại nội bộ"
+                    data-confirm-message="Xác nhận hủy hóa đơn {{ $invoice->invoice_number }}? Bản ghi vẫn được lưu trong lịch sử với trạng thái Đã hủy và không thể khôi phục."
+                    data-confirm-action="Xác nhận hủy hóa đơn"
+                    data-confirm-variant="danger"
                     class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end"
                 >
                     @csrf

@@ -1,9 +1,11 @@
 {{--
-    Màn hình Quản lý kho hàng (Tồn kho toàn hệ thống theo từng phiên bản sách in)
+    Màn hình Quản lý kho hàng & Lô FIFO (`/quan-tri/kho-hang`)
     - Entry point: GET /quan-tri/kho-hang (`admin.inventory.index`)
     - Thao tác nhanh: Nhập kho (`admin.inventory.receive`), Xuất kho (`admin.inventory.issue`),
-      Điều chỉnh kiểm kê (`admin.inventory.adjust`), Nhập kho hàng loạt (`admin.inventory.bulk-receive`).
+      Điều chỉnh kiểm kê (`admin.inventory.adjust`), Nhập kho hàng loạt (`admin.inventory.bulk-receive`),
+      Phân bổ tồn đầu kỳ (`admin.inventory.reconcile-opening`).
     - Sổ cái đầy đủ: GET /quan-tri/kho-hang/lich-su (`admin.inventory.movements`).
+    - Tương tác modal và phân trang từng phần (`[data-wh-table-section]`): `resources/js/admin.js`.
 --}}
 @extends('layouts.admin')
 
@@ -13,20 +15,73 @@
 @section('content')
 @php
     $lowStockThreshold = (int) ($metrics['low_stock_threshold'] ?? \App\Services\Inventory\OrderInventoryService::LOW_STOCK_THRESHOLD);
-    $hasActiveFilters = $filters['search'] !== '' || $filters['stock_status'] !== 'all';
+    $selectedBranchId = $selectedBranchId ?? null;
+    $branchEditionStockMap = $branchEditionStockMap ?? [];
+    $lotFilters = $lotFilters ?? ['lot_search' => '', 'lot_origin' => '', 'lot_status' => 'all'];
+    $lotOrigins = $lotOrigins ?? \App\Enums\InventoryLotOrigin::cases();
+    $reservedUnits = (int) ($reservedUnits ?? 0);
+    $canManageUnallocated = (bool) ($canManageUnallocated ?? false);
+
+    $hasActiveFilters = $filters['search'] !== '' || $filters['stock_status'] !== 'all' || $selectedBranchId !== null;
+    $hasLotFilters = $lotFilters['lot_search'] !== '' || $lotFilters['lot_origin'] !== '' || $lotFilters['lot_status'] !== 'all';
+
     $stockStatusOptions = [
         'all' => 'Tất cả trạng thái',
         'in_stock' => 'Còn hàng',
         'low_stock' => 'Sắp hết hàng',
         'out_of_stock' => 'Hết hàng',
     ];
+
+    $lotStatusOptions = [
+        'all' => 'Tất cả trạng thái lô',
+        'available' => 'Còn khả dụng',
+        'reserved' => 'Đang giữ chỗ',
+        'active' => 'Còn tồn kho',
+        'depleted' => 'Đã xuất hết',
+    ];
+
+    $selectedBranch = is_int($selectedBranchId)
+        ? ($activeBranches ?? collect())->firstWhere('id', $selectedBranchId)
+        : null;
+
+    $totalScopedLocationUnits = array_sum(array_map(
+        static fn (array $row): int => (int) ($row['available_qty'] ?? 0),
+        $branchStockSummary ?? [],
+    )) + (int) ($unallocatedUnits ?? 0);
+
+    $buildLocationUrl = static function (int|string|null $targetBranchId) use ($filters, $lotFilters): string {
+        $params = array_filter([
+            'branch_id' => $targetBranchId,
+            'search' => $filters['search'] !== '' ? $filters['search'] : null,
+            'stock_status' => $filters['stock_status'] !== 'all' ? $filters['stock_status'] : null,
+            'lot_search' => $lotFilters['lot_search'] !== '' ? $lotFilters['lot_search'] : null,
+            'lot_origin' => $lotFilters['lot_origin'] !== '' ? $lotFilters['lot_origin'] : null,
+            'lot_status' => $lotFilters['lot_status'] !== 'all' ? $lotFilters['lot_status'] : null,
+        ], static fn ($value): bool => $value !== null && $value !== '');
+
+        return route('admin.inventory.index', $params);
+    };
+
+    $clearStockFilterUrl = route('admin.inventory.index', array_filter([
+        'lot_search' => $lotFilters['lot_search'] !== '' ? $lotFilters['lot_search'] : null,
+        'lot_origin' => $lotFilters['lot_origin'] !== '' ? $lotFilters['lot_origin'] : null,
+        'lot_status' => $lotFilters['lot_status'] !== 'all' ? $lotFilters['lot_status'] : null,
+        'lot_page' => isset($fifoLots) && $fifoLots->currentPage() > 1 ? $fifoLots->currentPage() : null,
+    ], static fn ($value): bool => $value !== null && $value !== ''));
+
+    $clearLotFilterUrl = route('admin.inventory.index', array_filter([
+        'branch_id' => $selectedBranchId,
+        'search' => $filters['search'] !== '' ? $filters['search'] : null,
+        'stock_status' => $filters['stock_status'] !== 'all' ? $filters['stock_status'] : null,
+        'stock_page' => $editions->currentPage() > 1 ? $editions->currentPage() : null,
+    ], static fn ($value): bool => $value !== null && $value !== ''));
 @endphp
 
 <div class="bs-ad-dashboard-canvas" data-inventory-page>
-    {{-- ==================== 1. PAGE HEADER ==================== --}}
+    {{-- ==================== PHẦN A. PAGE HEADER ==================== --}}
     <x-admin.page-header
         title="Quản lý kho hàng"
-        subtitle="Tồn kho toàn hệ thống theo từng phiên bản sách in"
+        subtitle="Theo dõi tồn kho theo phiên bản sách in, phân bổ địa điểm và truy xuất lô FIFO"
     >
         <x-slot:breadcrumb>
             <nav class="bs-ad-breadcrumb" aria-label="Đường dẫn điều hướng">
@@ -41,15 +96,31 @@
                 type="button"
                 variant="primary"
                 size="sm"
-                data-inv-open-bulk
+                data-inv-open-quick-receive
                 :disabled="$physicalEditionOptions->isEmpty()"
             >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 5v14"/>
                     <path d="M5 12h14"/>
                 </svg>
+                <span>Nhập kho</span>
+            </x-admin.button>
+
+            <x-admin.button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-inv-open-bulk
+                :disabled="$physicalEditionOptions->isEmpty()"
+            >
                 <span>Nhập kho hàng loạt</span>
             </x-admin.button>
+
+            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.index'))
+                <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.index')">
+                    <span>Điều chuyển nội bộ</span>
+                </x-admin.button>
+            @endif
 
             <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.movements')">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -58,19 +129,13 @@
                 </svg>
                 <span>Lịch sử biến động kho</span>
             </x-admin.button>
-
-            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.index'))
-                <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.index')">
-                    <span>Điều chuyển nội bộ</span>
-                </x-admin.button>
-            @endif
         </x-slot:actions>
     </x-admin.page-header>
 
-    {{-- ==================== 2. 4 COMPACT KPI CARDS ==================== --}}
+    {{-- ==================== PHẦN B. KPI COMPACT ==================== --}}
     <div class="bs-ad-kpi-grid">
         <x-admin.kpi-card
-            label="Tổng phiên bản sách in"
+            label="Phiên bản sách in"
             :value="number_format((int) ($metrics['total_physical_editions'] ?? 0), 0, ',', '.')"
             subtext="Phiên bản vật lý theo dõi tồn kho"
             variant="blue"
@@ -85,7 +150,7 @@
         </x-admin.kpi-card>
 
         <x-admin.kpi-card
-            label="Tổng số cuốn khả dụng"
+            label="Cuốn khả dụng"
             :value="number_format((int) ($metrics['total_available_units'] ?? 0), 0, ',', '.')"
             subtext="Tổng tồn kho sách in sẵn sàng bán"
             variant="green"
@@ -99,7 +164,7 @@
         </x-admin.kpi-card>
 
         <x-admin.kpi-card
-            label="Phiên bản hết hàng"
+            label="Hết hàng"
             :value="number_format((int) ($metrics['out_of_stock_count'] ?? 0), 0, ',', '.')"
             subtext="Tồn kho bằng 0, cần nhập bổ sung"
             variant="purple"
@@ -127,12 +192,47 @@
                 </svg>
             </x-slot:icon>
         </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Đang giữ chỗ"
+            :value="number_format($reservedUnits, 0, ',', '.')"
+            :subtext="$selectedBranch ? 'Tại '.$selectedBranch->name : 'Giữ chỗ trên các lô FIFO'"
+            variant="blue"
+        >
+            <x-slot:icon>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Hàng đang vận chuyển"
+            :value="number_format((int) ($inTransitUnits ?? 0), 0, ',', '.')"
+            subtext="Đang luân chuyển nội bộ"
+            variant="amber"
+        >
+            <x-slot:icon>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="1" y="3" width="15" height="13"/>
+                    <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/>
+                    <circle cx="5.5" cy="18.5" r="2.5"/>
+                    <circle cx="18.5" cy="18.5" r="2.5"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
     </div>
 
-    {{-- ==================== 2B. PHÂN BỔ KHO TRUNG TÂM / CHI NHÁNH / ĐANG VẬN CHUYỂN ==================== --}}
+    {{-- ==================== PHẦN C. PHÂN BỔ ĐỊA ĐIỂM ==================== --}}
     @if (! empty($branchStockSummary) || ($inTransitUnits ?? 0) > 0 || ($unallocatedUnits ?? 0) > 0)
-        <x-admin.content-card title="Phân bổ tồn kho theo địa điểm &amp; Lô FIFO" heading-id="inventory-location-breakdown-heading">
+        <x-admin.content-card title="Phân bổ tồn kho theo địa điểm và lô FIFO" heading-id="inventory-location-breakdown-heading">
             <x-slot:headerActions>
+                @if ($selectedBranchId !== null)
+                    <x-admin.button variant="ghost" size="sm" :href="$buildLocationUrl(null)">
+                        Xem tất cả địa điểm
+                    </x-admin.button>
+                @endif
                 @if (\Illuminate\Support\Facades\Route::has('admin.transfers.create'))
                     <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.create')">
                         + Tạo phiếu điều chuyển
@@ -140,126 +240,112 @@
                 @endif
             </x-slot:headerActions>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                @foreach ($branchStockSummary ?? [] as $row)
-                    @php
-                        $br = $row['branch'];
-                    @endphp
-                    <div class="rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-3.5 min-w-0">
-                        <div class="text-xs font-medium text-[#6E6E73] break-words">
-                            {{ $br->isCentralWarehouse() ? 'Kho trung tâm' : 'Chi nhánh bán lẻ' }} · {{ $br->code }}
-                        </div>
-                        <div class="mt-1 text-sm font-semibold text-[#1C1C1E] break-words">{{ $br->name }}</div>
-                        <div class="mt-1.5 text-lg font-bold text-[#007AFF]">
-                            {{ number_format((int) $row['available_qty'], 0, ',', '.') }} <span class="text-xs font-normal text-[#6E6E73]">cuốn khả dụng</span>
-                        </div>
-                    </div>
-                @endforeach
+            <div class="bs-ad-card-body">
+                <div class="bs-wh-location-grid" role="navigation" aria-label="Lọc nhanh tồn kho theo địa điểm">
+                    <a
+                        href="{{ $buildLocationUrl(null) }}"
+                        class="bs-wh-location-card {{ $selectedBranchId === null ? 'is-active' : '' }}"
+                        @if ($selectedBranchId === null) aria-current="true" @endif
+                    >
+                        <span class="text-xs font-medium text-[#6E6E73]">Toàn mạng lưới được phép</span>
+                        <span class="text-sm font-semibold text-[#1C1C1E]">Tất cả địa điểm</span>
+                        <span class="text-lg font-bold text-[#1E4D3B]">
+                            {{ number_format($totalScopedLocationUnits, 0, ',', '.') }}
+                            <span class="text-xs font-normal text-[#6E6E73]">cuốn khả dụng</span>
+                        </span>
+                    </a>
 
-                <div class="rounded-xl border border-[#E5E5EA] bg-[#FFFBEB] p-3.5 min-w-0">
-                    <div class="text-xs font-medium text-[#92400E]">Đang luân chuyển nội bộ</div>
-                    <div class="mt-1 text-sm font-semibold text-[#1C1C1E]">Hàng đang vận chuyển</div>
-                    <div class="mt-1.5 text-lg font-bold text-[#B45309]">
-                        {{ number_format((int) ($inTransitUnits ?? 0), 0, ',', '.') }} <span class="text-xs font-normal text-[#92400E]">cuốn</span>
-                    </div>
+                    @foreach ($branchStockSummary ?? [] as $row)
+                        @php
+                            $br = $row['branch'];
+                            $isBranchActive = is_int($selectedBranchId) && $selectedBranchId === (int) $br->id;
+                        @endphp
+                        <a
+                            href="{{ $buildLocationUrl((int) $br->id) }}"
+                            class="bs-wh-location-card {{ $isBranchActive ? 'is-active' : '' }}"
+                            @if ($isBranchActive) aria-current="true" @endif
+                        >
+                            <span class="text-xs font-medium text-[#6E6E73] break-words">
+                                {{ $br->isCentralWarehouse() ? 'Kho trung tâm' : 'Chi nhánh bán lẻ' }} · {{ $br->code }}
+                            </span>
+                            <span class="text-sm font-semibold text-[#1C1C1E] break-words">{{ $br->name }}</span>
+                            <span class="text-lg font-bold text-[#007AFF]">
+                                {{ number_format((int) $row['available_qty'], 0, ',', '.') }}
+                                <span class="text-xs font-normal text-[#6E6E73]">cuốn khả dụng</span>
+                            </span>
+                        </a>
+                    @endforeach
+
+                    @if (\Illuminate\Support\Facades\Route::has('admin.transfers.index'))
+                        <a href="{{ route('admin.transfers.index') }}" class="bs-wh-location-card is-transit">
+                            <span class="text-xs font-medium text-[#92400E]">Đang luân chuyển nội bộ</span>
+                            <span class="text-sm font-semibold text-[#1C1C1E]">Hàng đang vận chuyển</span>
+                            <span class="text-lg font-bold text-[#B45309]">
+                                {{ number_format((int) ($inTransitUnits ?? 0), 0, ',', '.') }}
+                                <span class="text-xs font-normal text-[#92400E]">cuốn</span>
+                            </span>
+                        </a>
+                    @else
+                        <div class="bs-wh-location-card is-transit">
+                            <span class="text-xs font-medium text-[#92400E]">Đang luân chuyển nội bộ</span>
+                            <span class="text-sm font-semibold text-[#1C1C1E]">Hàng đang vận chuyển</span>
+                            <span class="text-lg font-bold text-[#B45309]">
+                                {{ number_format((int) ($inTransitUnits ?? 0), 0, ',', '.') }}
+                                <span class="text-xs font-normal text-[#92400E]">cuốn</span>
+                            </span>
+                        </div>
+                    @endif
+
+                    @if ($canManageUnallocated && (($unallocatedUnits ?? 0) > 0 || $selectedBranchId === 'unallocated'))
+                        <a
+                            href="{{ $buildLocationUrl('unallocated') }}"
+                            class="bs-wh-location-card is-unallocated {{ $selectedBranchId === 'unallocated' ? 'is-active' : '' }}"
+                            @if ($selectedBranchId === 'unallocated') aria-current="true" @endif
+                        >
+                            <span class="text-xs font-medium text-[#991B1B]">Cần phân bổ địa điểm</span>
+                            <span class="text-sm font-semibold text-[#1C1C1E]">Tồn đầu kỳ chưa phân bổ</span>
+                            <span class="text-lg font-bold text-[#D70015]">
+                                {{ number_format((int) ($unallocatedUnits ?? 0), 0, ',', '.') }}
+                                <span class="text-xs font-normal text-[#991B1B]">cuốn</span>
+                            </span>
+                        </a>
+                    @endif
                 </div>
-
-                @if (($unallocatedUnits ?? 0) > 0)
-                    <div class="rounded-xl border border-[#E5E5EA] bg-[#FEF2F2] p-3.5 min-w-0">
-                        <div class="text-xs font-medium text-[#991B1B]">Cần phân bổ địa điểm</div>
-                        <div class="mt-1 text-sm font-semibold text-[#1C1C1E]">Tồn đầu kỳ chưa gán kho</div>
-                        <div class="mt-1.5 text-lg font-bold text-[#D70015]">
-                            {{ number_format((int) ($unallocatedUnits ?? 0), 0, ',', '.') }} <span class="text-xs font-normal text-[#991B1B]">cuốn</span>
-                        </div>
-                    </div>
-                @endif
             </div>
-
-            @if (isset($unallocatedLots) && $unallocatedLots->isNotEmpty() && \Illuminate\Support\Facades\Route::has('admin.inventory.reconcile-opening'))
-                <div class="mt-4 border-t border-[#E5E5EA] pt-4">
-                    <h3 class="mb-3 text-sm font-semibold text-[#1C1C1E]">
-                        Phân bổ lô tồn đầu kỳ chưa gán kho (giữ nguyên trạng thái chưa xác định giá vốn)
-                    </h3>
-                    <x-admin.data-table>
-                        <thead>
-                            <tr>
-                                <th>MÃ LÔ</th>
-                                <th>SÁCH &amp; PHIÊN BẢN</th>
-                                <th>CHƯA PHÂN BỔ</th>
-                                <th>PHÂN BỔ VÀO KHO / CHI NHÁNH</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach ($unallocatedLots as $lot)
-                                <tr>
-                                    <td class="whitespace-nowrap font-mono text-xs">{{ $lot->lot_code }}</td>
-                                    <td>
-                                        <div class="bs-ad-branch-cell min-w-0">
-                                            <span class="bs-ad-user-name break-words">
-                                                {{ $lot->bookEdition?->book?->title ?? 'Phiên bản #'.$lot->book_edition_id }}
-                                            </span>
-                                            <span class="bs-ad-muted-meta break-words">
-                                                {{ $lot->bookEdition?->edition_label }} · SKU: {{ $lot->bookEdition?->sku }}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td class="whitespace-nowrap font-semibold text-[#D70015]">
-                                        {{ number_format($lot->availableQuantity(), 0, ',', '.') }} cuốn
-                                    </td>
-                                    <td>
-                                        <form method="POST" action="{{ route('admin.inventory.reconcile-opening', $lot) }}" class="flex flex-wrap items-center gap-2">
-                                            @csrf
-                                            <input type="hidden" name="idempotency_key" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
-                                            <select
-                                                name="target_branch_id"
-                                                required
-                                                aria-label="Chọn kho nhận phân bổ"
-                                                class="min-h-[44px] rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
-                                            >
-                                                @foreach ($activeBranches ?? [] as $br)
-                                                    <option value="{{ $br->id }}">{{ $br->name }}</option>
-                                                @endforeach
-                                            </select>
-                                            <input
-                                                type="number"
-                                                name="quantity"
-                                                min="1"
-                                                max="{{ $lot->availableQuantity() }}"
-                                                value="{{ $lot->availableQuantity() }}"
-                                                required
-                                                aria-label="Số lượng phân bổ"
-                                                class="min-h-[44px] w-24 rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
-                                            >
-                                            <input
-                                                type="text"
-                                                name="reason"
-                                                value="Phân bổ tồn kho đầu kỳ sau kiểm kê thực tế"
-                                                required
-                                                maxlength="255"
-                                                aria-label="Lý do phân bổ"
-                                                class="min-h-[44px] w-48 rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
-                                            >
-                                            <x-admin.button type="submit" variant="primary" size="sm">Phân bổ</x-admin.button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </x-admin.data-table>
-                </div>
-            @endif
         </x-admin.content-card>
     @endif
 
-    {{-- ==================== 3. PHYSICAL EDITIONS INVENTORY TABLE ==================== --}}
-    <x-admin.content-card title="Tồn kho theo phiên bản sách in" heading-id="inventory-editions-heading">
+    {{-- ==================== PHẦN D. BẢNG TỒN KHO THEO PHIÊN BẢN SÁCH IN ==================== --}}
+    <x-admin.content-card
+        title="Tồn kho theo phiên bản sách in"
+        heading-id="inventory-editions-heading"
+        data-wh-table-section="stock"
+    >
         <x-slot:headerActions>
             <span class="bs-ad-muted-meta">
+                @if ($selectedBranch)
+                    Đang lọc: <strong>{{ $selectedBranch->name }}</strong> ·
+                @elseif ($selectedBranchId === 'unallocated')
+                    Đang lọc: <strong>Tồn đầu kỳ chưa phân bổ</strong> ·
+                @endif
                 Hiển thị {{ $editions->firstItem() ?? 0 }} – {{ $editions->lastItem() ?? 0 }} / {{ number_format($editions->total(), 0, ',', '.') }} phiên bản
             </span>
         </x-slot:headerActions>
 
         <x-admin.filter-toolbar :action="route('admin.inventory.index')">
+            @if ($lotFilters['lot_search'] !== '')
+                <input type="hidden" name="lot_search" value="{{ $lotFilters['lot_search'] }}">
+            @endif
+            @if ($lotFilters['lot_origin'] !== '')
+                <input type="hidden" name="lot_origin" value="{{ $lotFilters['lot_origin'] }}">
+            @endif
+            @if ($lotFilters['lot_status'] !== 'all')
+                <input type="hidden" name="lot_status" value="{{ $lotFilters['lot_status'] }}">
+            @endif
+            @if (isset($fifoLots) && $fifoLots->currentPage() > 1)
+                <input type="hidden" name="lot_page" value="{{ $fifoLots->currentPage() }}">
+            @endif
+
             <x-admin.search-field
                 id="inventory-search"
                 name="search"
@@ -276,10 +362,24 @@
                 @endforeach
             </x-admin.filter-select>
 
+            <x-admin.filter-select id="inventory-branch-filter" name="branch_id" label="Địa điểm kho">
+                <option value="">Tất cả địa điểm</option>
+                @foreach ($activeBranches ?? [] as $br)
+                    <option value="{{ $br->id }}" @selected(is_int($selectedBranchId) && $selectedBranchId === (int) $br->id)>
+                        {{ $br->name }} ({{ $br->code }})
+                    </option>
+                @endforeach
+                @if ($canManageUnallocated && (($unallocatedUnits ?? 0) > 0 || $selectedBranchId === 'unallocated'))
+                    <option value="unallocated" @selected($selectedBranchId === 'unallocated')>
+                        Tồn đầu kỳ chưa phân bổ
+                    </option>
+                @endif
+            </x-admin.filter-select>
+
             <x-admin.button type="submit" variant="primary" size="sm">Lọc</x-admin.button>
 
             @if ($hasActiveFilters)
-                <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.index')">
+                <x-admin.button variant="secondary" size="sm" :href="$clearStockFilterUrl">
                     Xóa lọc
                 </x-admin.button>
             @endif
@@ -288,7 +388,7 @@
         @if ($editions->isEmpty())
             <x-admin.empty-state
                 title="Không có phiên bản sách in phù hợp"
-                description="{{ $hasActiveFilters ? 'Không tìm thấy phiên bản sách in nào khớp với từ khóa hoặc bộ lọc trạng thái tồn kho hiện tại.' : 'Chưa có phiên bản sách in nào trong danh mục sản phẩm.' }}"
+                description="{{ $hasActiveFilters ? 'Không tìm thấy phiên bản sách in nào khớp với từ khóa, địa điểm hoặc bộ lọc trạng thái tồn kho hiện tại.' : 'Chưa có phiên bản sách in nào trong danh mục sản phẩm.' }}"
             >
                 <x-slot:icon>
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -298,151 +398,456 @@
                     </svg>
                 </x-slot:icon>
                 @if ($hasActiveFilters)
-                    <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.index')">
+                    <x-admin.button variant="secondary" size="sm" :href="$clearStockFilterUrl">
                         Xem tất cả phiên bản
                     </x-admin.button>
                 @endif
             </x-admin.empty-state>
         @else
-            <x-admin.data-table>
-                <thead>
-                    <tr>
-                        <th>SÁCH &amp; PHIÊN BẢN</th>
-                        <th>GIÁ BÁN (VNĐ)</th>
-                        <th>TỒN KHO HIỆN TẠI</th>
-                        <th class="bs-ad-th-action">THAO TÁC</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach ($editions as $edition)
-                        @php
-                            $book = $edition->book;
-                            $bookTitle = $book?->title ?? 'Tác phẩm không xác định';
-                            $authorNames = $book && $book->authors->isNotEmpty()
-                                ? $book->authors->pluck('name')->implode(', ')
-                                : null;
-                            $stockQty = (int) ($edition->stock_quantity ?? 0);
-                            $stockBadgeVariant = match (true) {
-                                $stockQty <= 0 => 'danger',
-                                $stockQty <= $lowStockThreshold => 'warning',
-                                default => 'success',
-                            };
-                            $stockBadgeLabel = match (true) {
-                                $stockQty <= 0 => 'Hết hàng (0)',
-                                $stockQty <= $lowStockThreshold => 'Sắp hết ('.number_format($stockQty, 0, ',', '.').')',
-                                default => 'Còn hàng ('.number_format($stockQty, 0, ',', '.').')',
-                            };
-                        @endphp
+            <div class="bs-wh-table-viewport" tabindex="0" role="region" aria-label="Bảng tồn kho theo phiên bản sách in">
+                <table class="bs-ad-table">
+                    <thead>
                         <tr>
-                            <td>
-                                <div class="bs-ad-book-cell">
-                                    @if ($book?->coverUrl())
-                                        <div class="bs-ad-book-thumb">
-                                            <img src="{{ $book->coverUrl() }}" alt="Ảnh bìa {{ $bookTitle }}" loading="lazy">
-                                        </div>
-                                    @else
-                                        <div class="bs-ad-book-thumb-placeholder" aria-hidden="true">
-                                            {{ mb_strtoupper(mb_substr($bookTitle, 0, 2)) }}
-                                        </div>
-                                    @endif
-
-                                    <div class="bs-ad-branch-cell min-w-0">
-                                        @if ($book)
-                                            <a href="{{ route('admin.books.show', $book) }}" class="bs-ad-user-name hover:underline break-words">
-                                                {{ $bookTitle }}
-                                            </a>
+                            <th>SÁCH &amp; PHIÊN BẢN</th>
+                            <th>GIÁ BÁN (VNĐ)</th>
+                            <th>TỒN KHO HIỆN TẠI</th>
+                            <th class="bs-ad-th-action">THAO TÁC</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($editions as $edition)
+                            @php
+                                $book = $edition->book;
+                                $bookTitle = $book?->title ?? 'Tác phẩm không xác định';
+                                $authorNames = $book && $book->authors->isNotEmpty()
+                                    ? $book->authors->pluck('name')->implode(', ')
+                                    : null;
+                                $stockQty = (int) ($edition->stock_quantity ?? 0);
+                                $branchQty = is_int($selectedBranchId)
+                                    ? (int) ($branchEditionStockMap[$edition->id] ?? 0)
+                                    : null;
+                                $stockBadgeVariant = match (true) {
+                                    $stockQty <= 0 => 'danger',
+                                    $stockQty <= $lowStockThreshold => 'warning',
+                                    default => 'success',
+                                };
+                                $stockBadgeLabel = match (true) {
+                                    $stockQty <= 0 => 'Hết hàng (0)',
+                                    $stockQty <= $lowStockThreshold => 'Sắp hết ('.number_format($stockQty, 0, ',', '.').')',
+                                    default => 'Còn hàng ('.number_format($stockQty, 0, ',', '.').')',
+                                };
+                            @endphp
+                            <tr>
+                                <td>
+                                    <div class="bs-ad-book-cell">
+                                        @if ($book?->coverUrl())
+                                            <div class="bs-ad-book-thumb">
+                                                <img src="{{ $book->coverUrl() }}" alt="Ảnh bìa {{ $bookTitle }}" loading="lazy">
+                                            </div>
                                         @else
-                                            <span class="bs-ad-user-name break-words">{{ $bookTitle }}</span>
+                                            <div class="bs-ad-book-thumb-placeholder" aria-hidden="true">
+                                                {{ mb_strtoupper(mb_substr($bookTitle, 0, 2)) }}
+                                            </div>
                                         @endif
 
-                                        <span class="bs-ad-muted-meta break-words">
-                                            {{ $edition->edition_label }}
-                                            · SKU: {{ $edition->sku }}
-                                            @if ($edition->isbn)
-                                                · ISBN: {{ $edition->isbn }}
+                                        <div class="bs-ad-branch-cell min-w-0">
+                                            @if ($book)
+                                                <a href="{{ route('admin.books.show', $book) }}" class="bs-ad-user-name hover:underline break-words">
+                                                    {{ $bookTitle }}
+                                                </a>
+                                            @else
+                                                <span class="bs-ad-user-name break-words">{{ $bookTitle }}</span>
                                             @endif
-                                        </span>
 
-                                        @if ($authorNames)
                                             <span class="bs-ad-muted-meta break-words">
-                                                Tác giả: {{ $authorNames }}
+                                                {{ $edition->edition_label }}
+                                                · SKU: {{ $edition->sku }}
+                                                @if ($edition->isbn)
+                                                    · ISBN: {{ $edition->isbn }}
+                                                @endif
+                                            </span>
+
+                                            @if ($authorNames)
+                                                <span class="bs-ad-muted-meta break-words">
+                                                    Tác giả: {{ $authorNames }}
+                                                </span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="bs-ad-user-name whitespace-nowrap">{{ $edition->formattedPrice() }}</span>
+                                </td>
+                                <td>
+                                    <div class="flex flex-col items-start gap-1">
+                                        <x-admin.status-badge :variant="$stockBadgeVariant" :dot="$stockQty > 0">
+                                            {{ $stockBadgeLabel }}
+                                        </x-admin.status-badge>
+                                        @if ($branchQty !== null && $selectedBranch)
+                                            <span class="bs-ad-muted-meta">
+                                                Tại {{ $selectedBranch->code }}:
+                                                <strong class="text-[#1C1C1E]">{{ number_format($branchQty, 0, ',', '.') }}</strong> cuốn
                                             </span>
                                         @endif
                                     </div>
-                                </div>
-                            </td>
-                            <td>
-                                <span class="bs-ad-user-name whitespace-nowrap">{{ $edition->formattedPrice() }}</span>
-                            </td>
-                            <td>
-                                <x-admin.status-badge :variant="$stockBadgeVariant" :dot="$stockQty > 0">
-                                    {{ $stockBadgeLabel }}
-                                </x-admin.status-badge>
-                            </td>
-                            <td class="bs-ad-td-action">
-                                <div class="bs-ad-inline-actions">
-                                    <x-admin.button
-                                        type="button"
-                                        variant="primary"
-                                        size="sm"
-                                        data-inv-action="receive"
-                                        data-action-url="{{ route('admin.inventory.receive', $edition) }}"
-                                        data-edition-title="{{ $bookTitle }}"
-                                        data-edition-label="{{ $edition->edition_label }}"
-                                        data-edition-sku="{{ $edition->sku }}"
-                                        data-current-stock="{{ $stockQty }}"
-                                    >
-                                        Nhập kho
-                                    </x-admin.button>
+                                </td>
+                                <td class="bs-ad-td-action">
+                                    <div class="bs-ad-inline-actions">
+                                        <x-admin.button
+                                            type="button"
+                                            variant="primary"
+                                            size="sm"
+                                            data-inv-action="receive"
+                                            data-action-url="{{ route('admin.inventory.receive', $edition) }}"
+                                            data-edition-title="{{ $bookTitle }}"
+                                            data-edition-label="{{ $edition->edition_label }}"
+                                            data-edition-sku="{{ $edition->sku }}"
+                                            data-current-stock="{{ $stockQty }}"
+                                        >
+                                            Nhập kho
+                                        </x-admin.button>
 
-                                    <x-admin.button
-                                        type="button"
-                                        variant="secondary"
-                                        size="sm"
-                                        :disabled="$stockQty <= 0"
-                                        data-inv-action="issue"
-                                        data-action-url="{{ route('admin.inventory.issue', $edition) }}"
-                                        data-edition-title="{{ $bookTitle }}"
-                                        data-edition-label="{{ $edition->edition_label }}"
-                                        data-edition-sku="{{ $edition->sku }}"
-                                        data-current-stock="{{ $stockQty }}"
-                                    >
-                                        Xuất kho
-                                    </x-admin.button>
+                                        <x-admin.button
+                                            type="button"
+                                            variant="secondary"
+                                            size="sm"
+                                            :disabled="$stockQty <= 0"
+                                            data-inv-action="issue"
+                                            data-action-url="{{ route('admin.inventory.issue', $edition) }}"
+                                            data-edition-title="{{ $bookTitle }}"
+                                            data-edition-label="{{ $edition->edition_label }}"
+                                            data-edition-sku="{{ $edition->sku }}"
+                                            data-current-stock="{{ $stockQty }}"
+                                        >
+                                            Xuất kho
+                                        </x-admin.button>
 
-                                    <x-admin.button
-                                        type="button"
-                                        variant="secondary"
-                                        size="sm"
-                                        data-inv-action="adjust"
-                                        data-action-url="{{ route('admin.inventory.adjust', $edition) }}"
-                                        data-edition-title="{{ $bookTitle }}"
-                                        data-edition-label="{{ $edition->edition_label }}"
-                                        data-edition-sku="{{ $edition->sku }}"
-                                        data-current-stock="{{ $stockQty }}"
-                                    >
-                                        Điều chỉnh
-                                    </x-admin.button>
+                                        <x-admin.button
+                                            type="button"
+                                            variant="secondary"
+                                            size="sm"
+                                            data-inv-action="adjust"
+                                            data-action-url="{{ route('admin.inventory.adjust', $edition) }}"
+                                            data-edition-title="{{ $bookTitle }}"
+                                            data-edition-label="{{ $edition->edition_label }}"
+                                            data-edition-sku="{{ $edition->sku }}"
+                                            data-current-stock="{{ $stockQty }}"
+                                        >
+                                            Điều chỉnh
+                                        </x-admin.button>
 
-                                    <x-admin.button
-                                        variant="ghost"
-                                        size="sm"
-                                        :href="route('admin.inventory.movements', ['edition_id' => $edition->id])"
-                                    >
-                                        Lịch sử
-                                    </x-admin.button>
-                                </div>
-                            </td>
-                        </tr>
-                    @endforeach
-                </tbody>
-            </x-admin.data-table>
+                                        <x-admin.button
+                                            variant="ghost"
+                                            size="sm"
+                                            :href="route('admin.inventory.movements', ['edition_id' => $edition->id])"
+                                        >
+                                            Lịch sử
+                                        </x-admin.button>
+                                    </div>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
 
             <x-admin.pagination :paginator="$editions" />
         @endif
     </x-admin.content-card>
 
-    {{-- ==================== 4. RECENT 10 MOVEMENTS PREVIEW ==================== --}}
+    {{-- ==================== PHẦN E. BẢNG LÔ TỒN KHO FIFO ==================== --}}
+    <x-admin.content-card
+        title="Lô tồn kho FIFO"
+        heading-id="inventory-fifo-lots-heading"
+        data-wh-table-section="lots"
+    >
+        <x-slot:headerActions>
+            <span class="bs-ad-muted-meta">
+                Hiển thị {{ $fifoLots->firstItem() ?? 0 }} – {{ $fifoLots->lastItem() ?? 0 }} / {{ number_format($fifoLots->total(), 0, ',', '.') }} lô
+            </span>
+        </x-slot:headerActions>
+
+        <x-admin.filter-toolbar :action="route('admin.inventory.index')">
+            @if ($selectedBranchId !== null)
+                <input type="hidden" name="branch_id" value="{{ $selectedBranchId }}">
+            @endif
+            @if ($filters['search'] !== '')
+                <input type="hidden" name="search" value="{{ $filters['search'] }}">
+            @endif
+            @if ($filters['stock_status'] !== 'all')
+                <input type="hidden" name="stock_status" value="{{ $filters['stock_status'] }}">
+            @endif
+            @if ($editions->currentPage() > 1)
+                <input type="hidden" name="stock_page" value="{{ $editions->currentPage() }}">
+            @endif
+
+            <x-admin.search-field
+                id="inventory-lot-search"
+                name="lot_search"
+                :value="$lotFilters['lot_search']"
+                label="Tìm kiếm lô tồn kho FIFO"
+                placeholder="Mã lô, tên sách, SKU, NCC hoặc mã PO..."
+            />
+
+            <x-admin.filter-select id="inventory-lot-origin-filter" name="lot_origin" label="Nguồn gốc lô">
+                <option value="">Tất cả nguồn gốc</option>
+                @foreach ($lotOrigins as $origin)
+                    <option value="{{ $origin->value }}" @selected($lotFilters['lot_origin'] === $origin->value)>
+                        {{ $origin->label() }}
+                    </option>
+                @endforeach
+            </x-admin.filter-select>
+
+            <x-admin.filter-select id="inventory-lot-status-filter" name="lot_status" label="Trạng thái lô">
+                @foreach ($lotStatusOptions as $value => $label)
+                    <option value="{{ $value }}" @selected($lotFilters['lot_status'] === $value)>
+                        {{ $label }}
+                    </option>
+                @endforeach
+            </x-admin.filter-select>
+
+            <x-admin.button type="submit" variant="primary" size="sm">Lọc lô</x-admin.button>
+
+            @if ($hasLotFilters)
+                <x-admin.button variant="secondary" size="sm" :href="$clearLotFilterUrl">
+                    Xóa lọc
+                </x-admin.button>
+            @endif
+        </x-admin.filter-toolbar>
+
+        @if ($fifoLots->isEmpty())
+            <x-admin.empty-state
+                title="Không có lô tồn kho FIFO phù hợp"
+                description="{{ $hasLotFilters || $selectedBranchId !== null ? 'Không tìm thấy lô tồn kho FIFO nào khớp với điều kiện lọc hiện tại.' : 'Chưa có lô tồn kho FIFO nào được ghi nhận trong phạm vi được phép.' }}"
+            >
+                @if ($hasLotFilters)
+                    <x-admin.button variant="secondary" size="sm" :href="$clearLotFilterUrl">
+                        Xem tất cả lô FIFO
+                    </x-admin.button>
+                @endif
+            </x-admin.empty-state>
+        @else
+            <div class="bs-wh-table-viewport" tabindex="0" role="region" aria-label="Bảng lô tồn kho FIFO">
+                <table class="bs-ad-table">
+                    <thead>
+                        <tr>
+                            <th>MÃ LÔ</th>
+                            <th>SÁCH &amp; PHIÊN BẢN</th>
+                            <th>ĐỊA ĐIỂM KHO</th>
+                            <th>NGÀY NHẬP (FIFO)</th>
+                            <th>SỐ LƯỢNG (BĐ / CL / GZ / KD)</th>
+                            <th>GIÁ VỐN (VNĐ)</th>
+                            <th>TRẠNG THÁI</th>
+                            <th class="bs-ad-th-action">CHI TIẾT</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($fifoLots as $lot)
+                            @php
+                                $lotBookTitle = $lot->bookEdition?->book?->title ?? 'Phiên bản #'.$lot->book_edition_id;
+                                $lotEditionLabel = $lot->bookEdition?->edition_label ?? '';
+                                $lotSku = $lot->bookEdition?->sku ?? '';
+                                $lotBookSummary = trim($lotBookTitle.($lotEditionLabel !== '' ? ' — '.$lotEditionLabel : '').($lotSku !== '' ? ' (SKU: '.$lotSku.')' : ''));
+                                $lotBranchName = $lot->branch
+                                    ? $lot->branch->name.' ('.$lot->branch->code.')'
+                                    : 'Chưa phân bổ kho';
+                                $lotOriginLabel = $lot->origin_type->label();
+                                $lotAcquiredAt = \App\Support\Formatters::formatDateTime($lot->acquired_at);
+                                $lotCostLabel = $lot->unit_cost_vnd === null
+                                    ? 'Chưa xác định'
+                                    : \App\Support\Formatters::formatVnd((int) $lot->unit_cost_vnd);
+                                $lotOriginal = (int) $lot->original_quantity;
+                                $lotRemaining = (int) $lot->remaining_quantity;
+                                $lotReserved = (int) $lot->reserved_quantity;
+                                $lotAvailable = $lot->availableQuantity();
+                                $lotQuantitiesSummary = sprintf(
+                                    'Ban đầu: %s · Còn lại: %s · Giữ chỗ: %s · Khả dụng: %s',
+                                    number_format($lotOriginal, 0, ',', '.'),
+                                    number_format($lotRemaining, 0, ',', '.'),
+                                    number_format($lotReserved, 0, ',', '.'),
+                                    number_format($lotAvailable, 0, ',', '.'),
+                                );
+                                $lotSupplierLabel = $lot->supplier
+                                    ? $lot->supplier->name.' ('.$lot->supplier->code.')'
+                                    : '—';
+                                $lotPoCode = $lot->purchaseOrder?->po_code ?? '—';
+                                $lotReceiptCode = $lot->goodsReceipt?->receipt_code ?? '—';
+                                $lotSourceCode = $lot->sourceLot?->lot_code ?? '—';
+                                $lotNotes = trim((string) ($lot->notes ?? '')) !== '' ? (string) $lot->notes : '—';
+
+                                $lotBadgeVariant = match (true) {
+                                    $lotRemaining <= 0 => 'neutral',
+                                    $lotAvailable <= 0 && $lotReserved > 0 => 'warning',
+                                    $lotReserved > 0 => 'info',
+                                    default => 'success',
+                                };
+                                $lotBadgeLabel = match (true) {
+                                    $lotRemaining <= 0 => 'Đã xuất hết',
+                                    $lotAvailable <= 0 && $lotReserved > 0 => 'Đang giữ chỗ hết',
+                                    $lotReserved > 0 => 'Khả dụng (có giữ chỗ)',
+                                    default => 'Khả dụng',
+                                };
+                            @endphp
+                            <tr>
+                                <td>
+                                    <div class="bs-ad-branch-cell min-w-0">
+                                        <span class="font-mono text-xs font-semibold text-[#1C1C1E] whitespace-nowrap">{{ $lot->lot_code }}</span>
+                                        <span class="bs-ad-muted-meta break-words">{{ $lotOriginLabel }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="bs-ad-branch-cell min-w-0">
+                                        <span class="bs-ad-user-name break-words">{{ $lotBookTitle }}</span>
+                                        <span class="bs-ad-muted-meta break-words">
+                                            {{ $lotEditionLabel }}@if ($lotSku !== '') · SKU: {{ $lotSku }}@endif
+                                        </span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="text-sm text-[#1C1C1E] break-words">{{ $lotBranchName }}</span>
+                                </td>
+                                <td class="whitespace-nowrap text-sm text-[#1C1C1E]">
+                                    {{ $lotAcquiredAt }}
+                                </td>
+                                <td class="whitespace-nowrap text-sm">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span title="Ban đầu" class="text-[#6E6E73]">{{ number_format($lotOriginal, 0, ',', '.') }}</span>
+                                        <span class="text-[#8E8E93]">/</span>
+                                        <span title="Còn lại" class="font-medium text-[#1C1C1E]">{{ number_format($lotRemaining, 0, ',', '.') }}</span>
+                                        <span class="text-[#8E8E93]">/</span>
+                                        <span title="Giữ chỗ" class="{{ $lotReserved > 0 ? 'font-semibold text-[#B45309]' : 'text-[#6E6E73]' }}">{{ number_format($lotReserved, 0, ',', '.') }}</span>
+                                        <span class="text-[#8E8E93]">/</span>
+                                        <strong title="Khả dụng" class="{{ $lotAvailable > 0 ? 'text-[#248A3D]' : 'text-[#6E6E73]' }}">{{ number_format($lotAvailable, 0, ',', '.') }}</strong>
+                                    </div>
+                                </td>
+                                <td class="whitespace-nowrap text-sm">
+                                    @if ($lot->unit_cost_vnd === null)
+                                        <span class="text-[#6E6E73]">Chưa xác định</span>
+                                    @else
+                                        <span class="font-medium text-[#1C1C1E]">{{ $lotCostLabel }}</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    <x-admin.status-badge :variant="$lotBadgeVariant" :dot="$lotAvailable > 0">
+                                        {{ $lotBadgeLabel }}
+                                    </x-admin.status-badge>
+                                </td>
+                                <td class="bs-ad-td-action">
+                                    <x-admin.button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        data-lot-detail
+                                        data-lot-code="{{ $lot->lot_code }}"
+                                        data-lot-book="{{ $lotBookSummary }}"
+                                        data-lot-branch="{{ $lotBranchName }}"
+                                        data-lot-origin="{{ $lotOriginLabel }}"
+                                        data-lot-acquired="{{ $lotAcquiredAt }}"
+                                        data-lot-cost="{{ $lotCostLabel }}"
+                                        data-lot-quantities="{{ $lotQuantitiesSummary }}"
+                                        data-lot-supplier="{{ $lotSupplierLabel }}"
+                                        data-lot-po="{{ $lotPoCode }}"
+                                        data-lot-receipt="{{ $lotReceiptCode }}"
+                                        data-lot-source="{{ $lotSourceCode }}"
+                                        data-lot-notes="{{ $lotNotes }}"
+                                    >
+                                        Chi tiết
+                                    </x-admin.button>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <x-admin.pagination :paginator="$fifoLots" />
+        @endif
+    </x-admin.content-card>
+
+    {{-- ==================== PHẦN F. ĐỐI SOÁT TỒN ĐẦU KỲ & BIẾN ĐỘNG GẦN NHẤT ==================== --}}
+    @if (isset($unallocatedLots) && $unallocatedLots->isNotEmpty() && \Illuminate\Support\Facades\Route::has('admin.inventory.reconcile-opening'))
+        <x-admin.content-card title="Đối soát tồn đầu kỳ chưa phân bổ kho" heading-id="inventory-opening-reconcile-heading">
+            <x-slot:headerActions>
+                <span class="bs-ad-muted-meta">Giữ nguyên trạng thái chưa xác định giá vốn khi phân bổ</span>
+            </x-slot:headerActions>
+
+            <x-admin.data-table>
+                <x-slot:head>
+                    <tr>
+                        <th>MÃ LÔ</th>
+                        <th>SÁCH &amp; PHIÊN BẢN</th>
+                        <th>CHƯA PHÂN BỔ</th>
+                        <th>PHÂN BỔ VÀO KHO / CHI NHÁNH</th>
+                    </tr>
+                </x-slot:head>
+
+                @foreach ($unallocatedLots as $lot)
+                    <tr>
+                        <td class="whitespace-nowrap font-mono text-xs">{{ $lot->lot_code }}</td>
+                        <td>
+                            <div class="bs-ad-branch-cell min-w-0">
+                                <span class="bs-ad-user-name break-words">
+                                    {{ $lot->bookEdition?->book?->title ?? 'Phiên bản #'.$lot->book_edition_id }}
+                                </span>
+                                <span class="bs-ad-muted-meta break-words">
+                                    {{ $lot->bookEdition?->edition_label }} · SKU: {{ $lot->bookEdition?->sku }}
+                                </span>
+                            </div>
+                        </td>
+                        <td class="whitespace-nowrap font-semibold text-[#D70015]">
+                            {{ number_format($lot->availableQuantity(), 0, ',', '.') }} cuốn
+                        </td>
+                        <td>
+                            <form
+                                method="POST"
+                                action="{{ route('admin.inventory.reconcile-opening', $lot) }}"
+                                data-confirm-state
+                                data-confirm-title="Phân bổ tồn kho đầu kỳ"
+                                data-confirm-message="Xác nhận phân bổ lô tồn đầu kỳ {{ $lot->lot_code }} vào kho / chi nhánh đã chọn? Trạng thái chưa xác định giá vốn của lô đầu kỳ sẽ được giữ nguyên theo quy tắc FIFO."
+                                data-confirm-action="Xác nhận phân bổ"
+                                data-confirm-variant="primary"
+                                class="flex flex-wrap items-center gap-2"
+                            >
+                                @csrf
+                                <input type="hidden" name="idempotency_key" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
+                                <select
+                                    name="target_branch_id"
+                                    required
+                                    aria-label="Chọn kho nhận phân bổ"
+                                    class="min-h-[44px] rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
+                                >
+                                    @foreach ($activeBranches ?? [] as $br)
+                                        <option value="{{ $br->id }}">{{ $br->name }}</option>
+                                    @endforeach
+                                </select>
+                                <input
+                                    type="number"
+                                    name="quantity"
+                                    min="1"
+                                    max="{{ $lot->availableQuantity() }}"
+                                    value="{{ $lot->availableQuantity() }}"
+                                    required
+                                    aria-label="Số lượng phân bổ"
+                                    class="min-h-[44px] w-24 rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
+                                >
+                                <input
+                                    type="text"
+                                    name="reason"
+                                    value="Phân bổ tồn kho đầu kỳ sau kiểm kê thực tế"
+                                    required
+                                    maxlength="255"
+                                    aria-label="Lý do phân bổ"
+                                    class="min-h-[44px] w-48 rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-base text-[#1C1C1E]"
+                                >
+                                <x-admin.button type="submit" variant="primary" size="sm">Phân bổ</x-admin.button>
+                            </form>
+                        </td>
+                    </tr>
+                @endforeach
+            </x-admin.data-table>
+        </x-admin.content-card>
+    @endif
+
     <x-admin.content-card title="Biến động kho gần nhất" heading-id="inventory-recent-movements-heading">
         <x-slot:headerActions>
             <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.movements')">
@@ -457,7 +862,7 @@
             />
         @else
             <x-admin.data-table>
-                <thead>
+                <x-slot:head>
                     <tr>
                         <th>THỜI GIAN</th>
                         <th>SÁCH &amp; PHIÊN BẢN</th>
@@ -466,73 +871,72 @@
                         <th>THAY ĐỔI</th>
                         <th>NGƯỜI THỰC HIỆN &amp; LÝ DO</th>
                     </tr>
-                </thead>
-                <tbody>
-                    @foreach ($recentMovements as $movement)
-                        @php
-                            $delta = (int) $movement->quantity_delta;
-                            $deltaFormatted = ($delta > 0 ? '+' : '').number_format($delta, 0, ',', '.');
-                            $deltaColorClass = $delta > 0
-                                ? 'text-[#248A3D] font-semibold'
-                                : ($delta < 0 ? 'text-[#D70015] font-semibold' : 'text-[#6E6E73] font-medium');
-                        @endphp
-                        <tr>
-                            <td class="whitespace-nowrap">
-                                <span class="text-sm text-[#1C1C1E]">
-                                    {{ \App\Support\Formatters::formatDateTime($movement->occurred_at) }}
+                </x-slot:head>
+
+                @foreach ($recentMovements as $movement)
+                    @php
+                        $delta = (int) $movement->quantity_delta;
+                        $deltaFormatted = ($delta > 0 ? '+' : '').number_format($delta, 0, ',', '.');
+                        $deltaColorClass = $delta > 0
+                            ? 'text-[#248A3D] font-semibold'
+                            : ($delta < 0 ? 'text-[#D70015] font-semibold' : 'text-[#6E6E73] font-medium');
+                    @endphp
+                    <tr>
+                        <td class="whitespace-nowrap">
+                            <span class="text-sm text-[#1C1C1E]">
+                                {{ \App\Support\Formatters::formatDateTime($movement->occurred_at) }}
+                            </span>
+                        </td>
+                        <td>
+                            <div class="bs-ad-branch-cell min-w-0">
+                                <span class="bs-ad-user-name break-words">
+                                    {{ $movement->bookEdition?->book?->title ?? 'Phiên bản #'.$movement->book_edition_id }}
                                 </span>
-                            </td>
-                            <td>
-                                <div class="bs-ad-branch-cell min-w-0">
-                                    <span class="bs-ad-user-name break-words">
-                                        {{ $movement->bookEdition?->book?->title ?? 'Phiên bản #'.$movement->book_edition_id }}
-                                    </span>
-                                    <span class="bs-ad-muted-meta break-words">
-                                        {{ $movement->bookEdition?->edition_label ?? '' }}
-                                        @if ($movement->bookEdition?->sku)
-                                            · SKU: {{ $movement->bookEdition->sku }}
-                                        @endif
-                                    </span>
-                                </div>
-                            </td>
-                            <td>
-                                <x-admin.status-badge :variant="$movement->movement_type->badgeVariant()">
-                                    {{ $movement->movement_type->label() }}
-                                </x-admin.status-badge>
-                            </td>
-                            <td class="whitespace-nowrap text-sm text-[#1C1C1E]">
-                                {{ number_format((int) $movement->stock_before, 0, ',', '.') }}
-                                <span class="text-[#8E8E93]" aria-hidden="true">→</span>
-                                <strong>{{ number_format((int) $movement->stock_after, 0, ',', '.') }}</strong>
-                            </td>
-                            <td class="whitespace-nowrap {{ $deltaColorClass }}">
-                                {{ $deltaFormatted }}
-                            </td>
-                            <td>
-                                <div class="bs-ad-branch-cell min-w-0">
-                                    <span class="text-sm text-[#1C1C1E] break-words">{{ $movement->reason }}</span>
-                                    <span class="bs-ad-muted-meta break-words">
-                                        {{ $movement->actor?->name ?? 'Hệ thống' }}
-                                        @if ($movement->order)
-                                            · Đơn:
-                                            <a href="{{ route('admin.orders.show', $movement->order) }}" class="text-[#007AFF] hover:underline">
-                                                {{ $movement->order->order_code }}
-                                            </a>
-                                        @endif
-                                    </span>
-                                </div>
-                            </td>
-                        </tr>
-                    @endforeach
-                </tbody>
+                                <span class="bs-ad-muted-meta break-words">
+                                    {{ $movement->bookEdition?->edition_label ?? '' }}
+                                    @if ($movement->bookEdition?->sku)
+                                        · SKU: {{ $movement->bookEdition->sku }}
+                                    @endif
+                                </span>
+                            </div>
+                        </td>
+                        <td>
+                            <x-admin.status-badge :variant="$movement->movement_type->badgeVariant()">
+                                {{ $movement->movement_type->label() }}
+                            </x-admin.status-badge>
+                        </td>
+                        <td class="whitespace-nowrap text-sm text-[#1C1C1E]">
+                            {{ number_format((int) $movement->stock_before, 0, ',', '.') }}
+                            <span class="text-[#8E8E93]" aria-hidden="true">→</span>
+                            <strong>{{ number_format((int) $movement->stock_after, 0, ',', '.') }}</strong>
+                        </td>
+                        <td class="whitespace-nowrap {{ $deltaColorClass }}">
+                            {{ $deltaFormatted }}
+                        </td>
+                        <td>
+                            <div class="bs-ad-branch-cell min-w-0">
+                                <span class="text-sm text-[#1C1C1E] break-words">{{ $movement->reason }}</span>
+                                <span class="bs-ad-muted-meta break-words">
+                                    {{ $movement->actor?->name ?? 'Hệ thống' }}
+                                    @if ($movement->order)
+                                        · Đơn:
+                                        <a href="{{ route('admin.orders.show', $movement->order) }}" class="text-[#007AFF] hover:underline">
+                                            {{ $movement->order->order_code }}
+                                        </a>
+                                    @endif
+                                </span>
+                            </div>
+                        </td>
+                    </tr>
+                @endforeach
             </x-admin.data-table>
         @endif
     </x-admin.content-card>
 </div>
 
-{{-- ==================== 5. NATIVE DIALOG MODALS ==================== --}}
+{{-- ==================== NATIVE DIALOG MODALS ==================== --}}
 
-{{-- Modal 1: Nhập kho thủ công --}}
+{{-- Modal 1: Nhập kho thủ công cho phiên bản đã chọn --}}
 <dialog
     id="inventory-receive-dialog"
     aria-labelledby="inv-receive-title"
@@ -790,7 +1194,118 @@
     </form>
 </dialog>
 
-{{-- Modal 4: Nhập kho hàng loạt nhiều phiên bản sách in --}}
+{{-- Modal 4: Nhập kho nhanh đơn lẻ từ tiêu đề trang --}}
+<dialog
+    id="inventory-quick-receive-dialog"
+    aria-labelledby="inv-quick-receive-title"
+    class="m-auto w-[min(94vw,540px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
+>
+    <form method="POST" action="" data-inv-form="quick-receive" class="flex flex-col">
+        @csrf
+        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
+
+        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
+            <div class="min-w-0">
+                <h2 id="inv-quick-receive-title" class="text-base font-semibold text-[#1C1C1E]">Nhập kho nhanh sách in</h2>
+                <p class="mt-0.5 text-sm text-[#6E6E73]">
+                    Chọn phiên bản sách in để tạo lô nhập kho thủ công.
+                </p>
+            </div>
+            <button
+                type="button"
+                data-inv-close
+                aria-label="Đóng hộp thoại nhập kho nhanh"
+                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
+            >
+                ✕
+            </button>
+        </div>
+
+        <div class="flex flex-col gap-4 px-5 py-4">
+            <div class="flex flex-col gap-1.5">
+                <label for="inv-quick-edition" class="text-sm font-medium text-[#1C1C1E]">
+                    Phiên bản sách in <span class="text-[#D70015]">*</span>
+                </label>
+                <select
+                    id="inv-quick-edition"
+                    required
+                    data-inv-quick-edition
+                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
+                >
+                    <option value="" data-receive-url="" data-current-stock="0">-- Chọn phiên bản sách in --</option>
+                    @foreach ($physicalEditionOptions as $opt)
+                        <option
+                            value="{{ $opt->id }}"
+                            data-receive-url="{{ route('admin.inventory.receive', $opt) }}"
+                            data-current-stock="{{ (int) ($opt->stock_quantity ?? 0) }}"
+                        >
+                            {{ $opt->book?->title ?? 'Tác phẩm #'.$opt->book_id }} — {{ $opt->edition_label }} (SKU: {{ $opt->sku }} · Tồn: {{ number_format((int) ($opt->stock_quantity ?? 0), 0, ',', '.') }})
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm">
+                <span>Tồn kho hiện tại: <strong data-inv-current>0</strong> cuốn</span>
+                <span class="font-semibold text-[#248A3D]" data-inv-preview>Sau nhập: 0 cuốn</span>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+                <label for="inv-quick-qty" class="text-sm font-medium text-[#1C1C1E]">
+                    Số lượng nhập thêm <span class="text-[#D70015]">*</span>
+                </label>
+                <input
+                    id="inv-quick-qty"
+                    type="number"
+                    name="quantity"
+                    min="1"
+                    max="100000"
+                    step="1"
+                    value="10"
+                    required
+                    data-inv-qty
+                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
+                >
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+                <label for="inv-quick-reason" class="text-sm font-medium text-[#1C1C1E]">
+                    Lý do nhập kho <span class="text-[#D70015]">*</span>
+                </label>
+                <input
+                    id="inv-quick-reason"
+                    type="text"
+                    name="reason"
+                    maxlength="255"
+                    required
+                    placeholder="Ví dụ: Nhập bổ sung sách bán chạy tại kho trung tâm..."
+                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
+                >
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+                <label for="inv-quick-notes" class="text-sm font-medium text-[#1C1C1E]">
+                    Ghi chú bổ sung (tùy chọn)
+                </label>
+                <textarea
+                    id="inv-quick-notes"
+                    name="notes"
+                    rows="2"
+                    maxlength="500"
+                    placeholder="Mã phiếu nhập, số hóa đơn hoặc ghi chú kiểm nhận..."
+                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
+                ></textarea>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
+            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
+            <x-admin.button type="submit" variant="primary" size="sm">Xác nhận nhập kho</x-admin.button>
+        </div>
+    </form>
+</dialog>
+
+{{-- Modal 5: Nhập kho hàng loạt nhiều phiên bản sách in --}}
 <dialog
     id="inventory-bulk-receive-dialog"
     aria-labelledby="inv-bulk-title"
@@ -839,7 +1354,7 @@
                     name="reason"
                     maxlength="255"
                     required
-                    placeholder="Ví dụ: Nhập lô sách mới định kỳ tháng 11 từ nhà phân phối..."
+                    placeholder="Ví dụ: Nhập lô sách mới định kỳ từ nhà phân phối..."
                     class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
                 >
             </div>
@@ -858,7 +1373,6 @@
                 ></textarea>
             </div>
 
-            {{-- Tóm tắt rà soát trước khi gửi --}}
             <div class="rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm" data-inv-bulk-summary>
                 Đang chọn <strong>0</strong> phiên bản · Tổng nhập thêm: <strong class="text-[#248A3D]">+0 cuốn</strong>
             </div>
@@ -917,185 +1431,90 @@
     </template>
 </dialog>
 
-<script>
-    /**
-     * Điều khiển các hộp thoại Nhập kho, Xuất kho, Điều chỉnh kiểm kê và Nhập kho hàng loạt.
-     * - Sinh mã idempotency_key (UUID) mới mỗi lần mở hộp thoại để chống gửi trùng.
-     * - Cập nhật xem trước tồn kho Trước -> Sau theo thời gian thực.
-     */
-    (function () {
-        const root = document.querySelector('[data-inventory-page]');
-        if (!root) return;
+{{-- Modal 6: Chi tiết nguồn gốc & truy xuất lô FIFO --}}
+<dialog
+    id="inventory-lot-detail-dialog"
+    aria-labelledby="inv-lot-detail-title"
+    class="m-auto w-[min(95vw,600px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
+>
+    <div class="flex flex-col">
+        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
+            <div class="min-w-0">
+                <h2 id="inv-lot-detail-title" class="text-base font-semibold text-[#1C1C1E]">Chi tiết lô tồn kho FIFO</h2>
+                <p class="mt-0.5 font-mono text-xs text-[#6E6E73]" data-lot-field="lot_code">—</p>
+            </div>
+            <button
+                type="button"
+                data-inv-close
+                aria-label="Đóng hộp thoại chi tiết lô FIFO"
+                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
+            >
+                ✕
+            </button>
+        </div>
 
-        const formatInt = (n) => new Intl.NumberFormat('vi-VN').format(Number(n) || 0);
-        const makeUuid = () => {
-            if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-                return window.crypto.randomUUID();
-            }
-            return 'inv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
-        };
+        <div class="px-5 py-4 max-h-[70vh] overflow-y-auto">
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div class="sm:col-span-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Sách &amp; Phiên bản</dt>
+                    <dd class="mt-0.5 font-semibold text-[#1C1C1E] break-words" data-lot-field="book_title">—</dd>
+                </div>
 
-        const dialogs = {
-            receive: document.getElementById('inventory-receive-dialog'),
-            issue: document.getElementById('inventory-issue-dialog'),
-            adjust: document.getElementById('inventory-adjust-dialog'),
-            bulk: document.getElementById('inventory-bulk-receive-dialog'),
-        };
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Địa điểm kho</dt>
+                    <dd class="mt-0.5 font-medium text-[#1C1C1E] break-words" data-lot-field="branch">—</dd>
+                </div>
 
-        const updateSinglePreview = (type, dialog, currentStock) => {
-            const qtyInput = dialog.querySelector('[data-inv-qty]');
-            const previewEl = dialog.querySelector('[data-inv-preview]');
-            if (!qtyInput || !previewEl) return;
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Nguồn gốc hình thành</dt>
+                    <dd class="mt-0.5 font-medium text-[#1C1C1E] break-words" data-lot-field="origin">—</dd>
+                </div>
 
-            const val = parseInt(qtyInput.value, 10);
-            if (Number.isNaN(val)) {
-                previewEl.textContent = 'Nhập số hợp lệ';
-                return;
-            }
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Thời điểm nhập (thứ tự FIFO)</dt>
+                    <dd class="mt-0.5 font-medium text-[#1C1C1E]" data-lot-field="acquired_at">—</dd>
+                </div>
 
-            if (type === 'receive') {
-                const after = currentStock + Math.max(0, val);
-                previewEl.textContent = `Sau nhập: ${formatInt(currentStock)} → ${formatInt(after)} cuốn (+${formatInt(Math.max(0, val))})`;
-            } else if (type === 'issue') {
-                const after = currentStock - Math.max(0, val);
-                if (after < 0) {
-                    previewEl.textContent = `Vượt tồn kho hiện có (${formatInt(currentStock)} cuốn)`;
-                } else {
-                    previewEl.textContent = `Sau xuất: ${formatInt(currentStock)} → ${formatInt(after)} cuốn (-${formatInt(Math.max(0, val))})`;
-                }
-            } else if (type === 'adjust') {
-                const delta = val - currentStock;
-                const sign = delta > 0 ? '+' : '';
-                previewEl.textContent = `Sau điều chỉnh: ${formatInt(currentStock)} → ${formatInt(val)} cuốn (${sign}${formatInt(delta)})`;
-            }
-        };
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Đơn giá vốn</dt>
+                    <dd class="mt-0.5 font-semibold text-[#1C1C1E]" data-lot-field="unit_cost">—</dd>
+                </div>
 
-        document.querySelectorAll('[data-inv-action]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const type = btn.getAttribute('data-inv-action');
-                const dialog = dialogs[type];
-                if (!dialog) return;
+                <div class="sm:col-span-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Tình trạng số lượng</dt>
+                    <dd class="mt-0.5 font-medium text-[#1C1C1E] break-words" data-lot-field="quantities">—</dd>
+                </div>
 
-                const form = dialog.querySelector('form');
-                const currentStock = parseInt(btn.getAttribute('data-current-stock') || '0', 10);
-                const title = btn.getAttribute('data-edition-title') || '';
-                const label = btn.getAttribute('data-edition-label') || '';
-                const sku = btn.getAttribute('data-edition-sku') || '';
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Nhà cung cấp gốc</dt>
+                    <dd class="mt-0.5 text-[#1C1C1E] break-words" data-lot-field="supplier">—</dd>
+                </div>
 
-                form.action = btn.getAttribute('data-action-url') || '';
-                form.reset();
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Đơn đặt mua (PO)</dt>
+                    <dd class="mt-0.5 font-mono text-xs text-[#1C1C1E]" data-lot-field="po">—</dd>
+                </div>
 
-                const idemInput = form.querySelector('[data-inv-idem]');
-                if (idemInput) idemInput.value = makeUuid();
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Phiếu nhập kho</dt>
+                    <dd class="mt-0.5 font-mono text-xs text-[#1C1C1E]" data-lot-field="receipt">—</dd>
+                </div>
 
-                const metaEl = dialog.querySelector('[data-inv-meta]');
-                if (metaEl) metaEl.textContent = `${title} — ${label} (SKU: ${sku})`;
+                <div class="rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Lô nguồn (điều chuyển / hoàn)</dt>
+                    <dd class="mt-0.5 font-mono text-xs text-[#1C1C1E]" data-lot-field="source_lot">—</dd>
+                </div>
 
-                const currentEl = dialog.querySelector('[data-inv-current]');
-                if (currentEl) currentEl.textContent = formatInt(currentStock);
+                <div class="sm:col-span-2 rounded-xl border border-[#E5E5EA] p-3">
+                    <dt class="text-xs font-medium text-[#6E6E73]">Ghi chú lô</dt>
+                    <dd class="mt-0.5 text-[#1C1C1E] break-words" data-lot-field="notes">—</dd>
+                </div>
+            </dl>
+        </div>
 
-                const qtyInput = dialog.querySelector('[data-inv-qty]');
-                if (qtyInput) {
-                    if (type === 'adjust') {
-                        qtyInput.value = String(currentStock);
-                    } else if (type === 'issue') {
-                        qtyInput.max = String(Math.max(1, currentStock));
-                        qtyInput.value = '1';
-                    } else {
-                        qtyInput.value = '10';
-                    }
-                    qtyInput.oninput = () => updateSinglePreview(type, dialog, currentStock);
-                }
-
-                updateSinglePreview(type, dialog, currentStock);
-                dialog.showModal();
-            });
-        });
-
-        // Bulk receive modal
-        const bulkDialog = dialogs.bulk;
-        const bulkOpenBtn = document.querySelector('[data-inv-open-bulk]');
-        const bulkRowsContainer = bulkDialog ? bulkDialog.querySelector('[data-inv-bulk-rows]') : null;
-        const bulkRowTemplate = document.getElementById('inv-bulk-row-template');
-        const bulkAddBtn = bulkDialog ? bulkDialog.querySelector('[data-inv-bulk-add]') : null;
-        const bulkSummary = bulkDialog ? bulkDialog.querySelector('[data-inv-bulk-summary]') : null;
-        let bulkRowCounter = 0;
-
-        const updateBulkSummary = () => {
-            if (!bulkRowsContainer || !bulkSummary) return;
-            const rows = Array.from(bulkRowsContainer.querySelectorAll('[data-inv-bulk-row]'));
-            let validCount = 0;
-            let totalQty = 0;
-            const seen = new Set();
-            let hasDuplicate = false;
-
-            rows.forEach((row) => {
-                const ed = row.querySelector('[data-inv-bulk-edition]')?.value || '';
-                const qty = parseInt(row.querySelector('[data-inv-bulk-qty]')?.value || '0', 10);
-                if (ed !== '') {
-                    if (seen.has(ed)) hasDuplicate = true;
-                    seen.add(ed);
-                    validCount += 1;
-                    if (!Number.isNaN(qty) && qty > 0) totalQty += qty;
-                }
-            });
-
-            const dupNotice = hasDuplicate
-                ? ' · <span class="text-[#D70015] font-medium">Lưu ý: Có phiên bản bị chọn trùng dòng.</span>'
-                : '';
-            bulkSummary.innerHTML = `Đang chọn <strong>${formatInt(validCount)}</strong> phiên bản · Tổng nhập thêm: <strong class="text-[#248A3D]">+${formatInt(totalQty)} cuốn</strong>${dupNotice}`;
-        };
-
-        const addBulkRow = () => {
-            if (!bulkRowsContainer || !bulkRowTemplate) return;
-            const html = bulkRowTemplate.innerHTML.replace(/__INDEX__/g, String(bulkRowCounter++));
-            const wrapper = document.createElement('div');
-            wrapper.innerHTML = html.trim();
-            const row = wrapper.firstElementChild;
-            if (!row) return;
-
-            row.querySelector('[data-inv-bulk-edition]')?.addEventListener('change', updateBulkSummary);
-            row.querySelector('[data-inv-bulk-qty]')?.addEventListener('input', updateBulkSummary);
-            row.querySelector('[data-inv-bulk-remove]')?.addEventListener('click', () => {
-                if (bulkRowsContainer.querySelectorAll('[data-inv-bulk-row]').length > 1) {
-                    row.remove();
-                    updateBulkSummary();
-                }
-            });
-
-            bulkRowsContainer.appendChild(row);
-            updateBulkSummary();
-        };
-
-        if (bulkOpenBtn && bulkDialog) {
-            bulkOpenBtn.addEventListener('click', () => {
-                const form = bulkDialog.querySelector('form');
-                if (form) form.reset();
-                const idemInput = bulkDialog.querySelector('[data-inv-idem]');
-                if (idemInput) idemInput.value = makeUuid();
-                if (bulkRowsContainer) {
-                    bulkRowsContainer.innerHTML = '';
-                    bulkRowCounter = 0;
-                    addBulkRow();
-                }
-                bulkDialog.showModal();
-            });
-        }
-
-        if (bulkAddBtn) {
-            bulkAddBtn.addEventListener('click', addBulkRow);
-        }
-
-        // Close buttons & backdrop click
-        Object.values(dialogs).forEach((dialog) => {
-            if (!dialog) return;
-            dialog.querySelectorAll('[data-inv-close]').forEach((closeBtn) => {
-                closeBtn.addEventListener('click', () => dialog.close());
-            });
-            dialog.addEventListener('click', (event) => {
-                if (event.target === dialog) dialog.close();
-            });
-        });
-    })();
-</script>
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
+            <x-admin.button type="button" variant="primary" size="sm" data-inv-close>Đóng</x-admin.button>
+        </div>
+    </div>
+</dialog>
 @endsection

@@ -133,12 +133,28 @@
                             <td class="text-right">
                                 <div class="flex flex-wrap justify-end gap-1.5">
                                     @if ($shipment->status === \App\Enums\ShipmentStatus::Preparing)
-                                        <form method="POST" action="{{ route('admin.shipments.dispatch', $shipment) }}">
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.shipments.dispatch', $shipment) }}"
+                                            data-confirm-state
+                                            data-confirm-title="Bàn giao vận đơn vận chuyển"
+                                            data-confirm-message="Xác nhận bàn giao vận đơn {{ $shipment->shipment_code }} cho đơn vị vận chuyển? Trạng thái vận đơn sẽ chuyển sang Đã bàn giao vận chuyển."
+                                            data-confirm-action="Xác nhận bàn giao"
+                                            data-confirm-variant="primary"
+                                        >
                                             @csrf
                                             <x-admin.button type="submit" variant="primary" size="sm">Bàn giao</x-admin.button>
                                         </form>
                                     @elseif (in_array($shipment->status, [\App\Enums\ShipmentStatus::Dispatched, \App\Enums\ShipmentStatus::InTransit], true))
-                                        <form method="POST" action="{{ route('admin.shipments.deliver', $shipment) }}">
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.shipments.deliver', $shipment) }}"
+                                            data-confirm-state
+                                            data-confirm-title="Xác nhận đã giao vận đơn"
+                                            data-confirm-message="Xác nhận vận đơn {{ $shipment->shipment_code }} đã giao thành công tới người nhận?"
+                                            data-confirm-action="Xác nhận đã giao"
+                                            data-confirm-variant="primary"
+                                        >
                                             @csrf
                                             <x-admin.button type="submit" variant="primary" size="sm">Đã giao</x-admin.button>
                                         </form>

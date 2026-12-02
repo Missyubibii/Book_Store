@@ -4750,3 +4750,327 @@
         flex: 1 1 100%;
     }
 }
+
+/* ==========================================================================
+   Quản trị Nhà cung cấp, Thu mua, Điều chuyển & Kho hàng (UI/UX Chuẩn hóa)
+   ========================================================================== */
+
+.bs-ad-card-body {
+    padding: clamp(1rem, 2.2vw, 1.5rem);
+    min-width: 0;
+}
+
+.bs-ui-modal-dialog {
+    max-height: min(92vh, 92dvh);
+    display: flex;
+    flex-direction: column;
+}
+
+.bs-ui-modal-dialog-lg {
+    width: min(100%, 42rem);
+    max-width: min(100%, 42rem);
+}
+
+.bs-ui-modal-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: 1 1 auto;
+}
+
+/* Khung cuộn bảng có giới hạn chiều cao & tiêu đề cố định cho Kho hàng */
+.bs-wh-table-viewport {
+    position: relative;
+    width: 100%;
+    max-height: clamp(22rem, 48vh, 30rem);
+    overflow-y: auto;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    -webkit-overflow-scrolling: touch;
+    border-bottom: 1px solid #F2F2F7;
+}
+
+.bs-wh-table-viewport:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--bs-ui-brand, #1E4D3B);
+}
+
+.bs-wh-table-viewport thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: #FAFAFC;
+    box-shadow: inset 0 -1px 0 #E5E5EA;
+}
+
+/* Lưới phân bổ địa điểm Kho trung tâm & Chi nhánh */
+.bs-wh-location-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+    gap: 0.75rem;
+}
+
+.bs-wh-location-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.35rem;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid #E5E5EA;
+    background-color: #FAFAFC;
+    color: var(--bs-text, #1D1D1F);
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.bs-wh-location-card:hover {
+    border-color: #1E4D3B;
+    background-color: #F4FBF7;
+}
+
+.bs-wh-location-card.is-active {
+    border-color: #1E4D3B;
+    background-color: #EDF6F1;
+    box-shadow: 0 0 0 2px rgba(30, 77, 59, 0.14);
+}
+
+.bs-wh-location-card.is-transit {
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+}
+
+.bs-wh-location-card.is-unallocated {
+    background-color: #FEF2F2;
+    border-color: #FECACA;
+}
+
+/* Bộ chọn chế độ điều chuyển hợp nhất (1 chặng / 2 chặng liên chi nhánh) */
+.bs-transfer-mode-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+}
+
+@media (min-width: 48rem) {
+    .bs-transfer-mode-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.bs-transfer-mode-card {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-height: 44px;
+    padding: 1rem 1.125rem;
+    border-radius: 0.875rem;
+    border: 1.5px solid #E5E5EA;
+    background-color: #FAFAFC;
+    cursor: pointer;
+    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.bs-transfer-mode-card:hover {
+    border-color: #1E4D3B;
+}
+
+.bs-transfer-mode-card.is-selected {
+    border-color: #1E4D3B;
+    background-color: #EDF6F1;
+    box-shadow: 0 0 0 3px rgba(30, 77, 59, 0.12);
+}
+
+.bs-transfer-mode-card.is-disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background-color: #F5F5F7;
+}
+
+.bs-transfer-mode-card.is-disabled:hover {
+    border-color: #E5E5EA;
+}
+
+.bs-transfer-mode-card input[type="radio"] {
+    margin-top: 0.2rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    accent-color: #1E4D3B;
+    flex-shrink: 0;
+}
+
+/* Bộ chọn tuyến 2 điểm kho (Kho xuất | ⇄ | Kho nhận) */
+.bs-transfer-route-stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+    align-items: stretch;
+}
+
+@media (min-width: 48rem) {
+    .bs-transfer-route-stage {
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
+        gap: 1rem;
+    }
+}
+
+.bs-transfer-endpoint-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    min-width: 0;
+    padding: 1rem 1.125rem;
+    border-radius: 0.875rem;
+    border: 1px solid #E5E5EA;
+    background-color: #FAFAFC;
+}
+
+.bs-transfer-endpoint-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.bs-transfer-endpoint-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #6E6E73;
+}
+
+.bs-transfer-endpoint-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background-color: #EDF6F1;
+    color: #1E4D3B;
+    border: 1px solid #C6DFD1;
+}
+
+.bs-transfer-endpoint-fixed {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.875rem;
+    border-radius: 0.75rem;
+    border: 1px solid #C6DFD1;
+    background-color: #FFFFFF;
+    color: #1D1D1F;
+}
+
+.bs-transfer-swap-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.bs-transfer-swap-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 9999px;
+    border: 1.5px solid #1E4D3B;
+    background-color: #FFFFFF;
+    color: #1E4D3B;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.bs-transfer-swap-btn:hover:not(:disabled) {
+    background-color: #EDF6F1;
+    box-shadow: 0 2px 8px rgba(30, 77, 59, 0.14);
+}
+
+.bs-transfer-swap-btn:active:not(:disabled) {
+    transform: scale(0.95);
+}
+
+.bs-transfer-swap-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(30, 77, 59, 0.28);
+}
+
+.bs-transfer-swap-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.bs-transfer-swap-btn svg {
+    transition: transform 180ms ease;
+    transform: rotate(90deg);
+}
+
+@media (min-width: 48rem) {
+    .bs-transfer-swap-btn svg {
+        transform: rotate(0deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bs-transfer-swap-btn,
+    .bs-transfer-swap-btn svg {
+        transition: none;
+    }
+}
+
+.bs-transfer-route-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid #D1E7DD;
+    background-color: #F4FBF7;
+    color: #1E4D3B;
+    font-size: 0.875rem;
+}
+
+.bs-transfer-route-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 9999px;
+    background-color: #FFFFFF;
+    border: 1px solid #C6DFD1;
+    font-weight: 600;
+    color: #1D1D1F;
+    overflow-wrap: break-word;
+}
+
+/* Dòng sản phẩm động trong biểu mẫu Đặt mua & Điều chuyển */
+.bs-line-editor-row {
+    border: 1px solid #E5E5EA;
+    border-radius: 0.875rem;
+    background-color: #FAFAFC;
+    padding: clamp(0.875rem, 1.8vw, 1.125rem);
+}
+
+.bs-line-editor-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid #E5E5EA;
+    background-color: #F5F5F7;
+}

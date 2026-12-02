@@ -186,7 +186,11 @@
                 method="POST"
                 action="{{ route('admin.books.bulk-publish') }}"
                 class="bs-ad-col-toolbar"
-                onsubmit="return confirm('Xác nhận phát hành các tác phẩm đủ điều kiện đã được đánh dấu? Các sách thiếu ảnh bìa chính hoặc chưa có phiên bản đang bán hợp lệ sẽ được giữ lại ở trạng thái Bản nháp.');"
+                data-confirm-state
+                data-confirm-title="Phát hành hàng loạt sách đã chọn"
+                data-confirm-message="Xác nhận phát hành các tác phẩm đủ điều kiện đã được đánh dấu? Các sách thiếu ảnh bìa chính hoặc chưa có phiên bản đang bán hợp lệ sẽ được giữ lại ở trạng thái Bản nháp."
+                data-confirm-action="Phát hành sách đã chọn"
+                data-confirm-variant="primary"
             >
                 @csrf
                 <x-admin.button type="submit" variant="secondary" size="sm">
@@ -295,7 +299,11 @@
                                     <form
                                         method="POST"
                                         action="{{ route('admin.books.destroy', $book) }}"
-                                        onsubmit="return confirm('Xóa tác phẩm này cùng toàn bộ phiên bản, ảnh và bản đọc thử?');"
+                                        data-confirm-state
+                                        data-confirm-title="Xóa tác phẩm sách"
+                                        data-confirm-message="Xóa tác phẩm {{ $book->title }} cùng toàn bộ phiên bản, ảnh và bản đọc thử? Thao tác không thể hoàn tác."
+                                        data-confirm-action="Xác nhận xóa"
+                                        data-confirm-variant="danger"
                                         data-admin-form
                                     >
                                         @csrf

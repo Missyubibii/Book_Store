@@ -102,7 +102,11 @@
                 <form
                     method="POST"
                     action="{{ route('admin.books.destroy', $book) }}"
-                    onsubmit="return confirm('Bạn có chắc chắn muốn xóa tác phẩm này cùng toàn bộ phiên bản, ảnh và bản đọc thử? Thao tác không thể hoàn tác.');"
+                    data-confirm-state
+                    data-confirm-title="Xóa tác phẩm sách"
+                    data-confirm-message="Bạn có chắc chắn muốn xóa tác phẩm {{ $book->title }} cùng toàn bộ phiên bản, ảnh và bản đọc thử? Thao tác không thể hoàn tác."
+                    data-confirm-action="Xác nhận xóa sách"
+                    data-confirm-variant="danger"
                     data-admin-form
                 >
                     @csrf
@@ -390,6 +394,11 @@
                             method="POST"
                             action="{{ route('admin.books.status.update', $book) }}"
                             class="bs-bd-status-form"
+                            data-confirm-state
+                            data-confirm-title="Cập nhật trạng thái phát hành sách"
+                            data-confirm-message="Xác nhận cập nhật trạng thái phát hành cho tác phẩm {{ $book->title }}? Thay đổi sẽ ảnh hưởng trực tiếp tới khả năng hiển thị trên cửa hàng và được ghi nhận vào nhật ký kiểm toán."
+                            data-confirm-action="Cập nhật trạng thái"
+                            data-confirm-variant="primary"
                             data-admin-form
                         >
                             @csrf
@@ -522,7 +531,11 @@
                                             <form
                                                 method="POST"
                                                 action="{{ route('admin.books.editions.destroy', [$book, $edition]) }}"
-                                                onsubmit="return confirm('Bạn có chắc chắn muốn xóa phiên bản này?');"
+                                                data-confirm-state
+                                                data-confirm-title="Xóa phiên bản bán hàng"
+                                                data-confirm-message="Bạn có chắc chắn muốn xóa phiên bản {{ $edition->edition_label }} (SKU: {{ $edition->sku }})? Thao tác không thể hoàn tác."
+                                                data-confirm-action="Xác nhận xóa"
+                                                data-confirm-variant="danger"
                                                 data-admin-form
                                             >
                                                 @csrf
@@ -589,7 +602,11 @@
                                                     <form
                                                         method="POST"
                                                         action="{{ route('admin.books.editions.destroy', [$book, $edition]) }}"
-                                                        onsubmit="return confirm('Bạn có chắc chắn muốn xóa phiên bản này?');"
+                                                        data-confirm-state
+                                                        data-confirm-title="Xóa phiên bản bán hàng"
+                                                        data-confirm-message="Bạn có chắc chắn muốn xóa phiên bản {{ $edition->edition_label }} (SKU: {{ $edition->sku }})? Thao tác không thể hoàn tác."
+                                                        data-confirm-action="Xác nhận xóa"
+                                                        data-confirm-variant="danger"
                                                         data-admin-form
                                                     >
                                                         @csrf

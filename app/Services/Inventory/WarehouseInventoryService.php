@@ -24,6 +24,9 @@ use App\Models\StockTransfer;
 use App\Models\StockTransferItem;
 use App\Models\StockTransferLotAllocation;
 use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Pagination\LengthAwarePaginator as ConcreteLengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -1922,6 +1925,120 @@ class WarehouseInventoryService
             ->where('stock_transfers.status', StockTransferStatus::InTransit->value)
             ->selectRaw('COALESCE(SUM(CASE WHEN stock_transfer_lot_allocations.quantity > stock_transfer_lot_allocations.received_quantity THEN stock_transfer_lot_allocations.quantity - stock_transfer_lot_allocations.received_quantity ELSE 0 END), 0) as total_in_transit')
             ->value('total_in_transit') ?? 0);
+    }
+
+    /**
+     * Phân trang danh sách lô tồn kho FIFO theo thứ tự tất định `(acquired_at ASC, id ASC)`,
+     * ép phạm vi chi nhánh được phép khi `$accessibleBranchIds !== null`.
+     *
+     * @param  array{
+     *     branch_id?: int|string|null,
+     *     lot_search?: string,
+     *     lot_origin?: string,
+     *     lot_status?: string
+     * }  $filters
+     * @param  list<int>|null  $accessibleBranchIds
+     */
+    public function paginateFifoLots(
+        array $filters = [],
+        int $perPage = 7,
+        string $pageName = 'lot_page',
+        ?array $accessibleBranchIds = null,
+    ): LengthAwarePaginator {
+        if (! Schema::hasTable('inventory_lots')) {
+            return new ConcreteLengthAwarePaginator([], 0, $perPage, 1, [
+                'path' => request()->url(),
+                'pageName' => $pageName,
+            ]);
+        }
+
+        $rawBranchId = $filters['branch_id'] ?? null;
+        $lotSearch = trim((string) ($filters['lot_search'] ?? ''));
+        $lotOrigin = trim((string) ($filters['lot_origin'] ?? ''));
+        $lotStatus = trim((string) ($filters['lot_status'] ?? 'all'));
+
+        $query = InventoryLot::query()
+            ->with([
+                'bookEdition.book:id,title',
+                'branch:id,code,name,type',
+                'supplier:id,code,name',
+                'purchaseOrder:id,po_code',
+                'goodsReceipt:id,receipt_code',
+                'sourceLot:id,lot_code',
+            ]);
+
+        if ($accessibleBranchIds !== null) {
+            $query->whereIn('branch_id', $accessibleBranchIds);
+        }
+
+        if ($rawBranchId === 'unallocated' && $accessibleBranchIds === null) {
+            $query->whereNull('branch_id');
+        } elseif ($rawBranchId !== 'unallocated' && is_numeric($rawBranchId) && (int) $rawBranchId > 0) {
+            $query->where('branch_id', (int) $rawBranchId);
+        }
+
+        if ($lotSearch !== '') {
+            $like = '%'.$lotSearch.'%';
+            $query->where(static function (Builder $nested) use ($like): void {
+                $nested->where('lot_code', 'like', $like)
+                    ->orWhereHas('bookEdition', static function (Builder $editionQuery) use ($like): void {
+                        $editionQuery->where('sku', 'like', $like)
+                            ->orWhereHas('book', static function (Builder $bookQuery) use ($like): void {
+                                $bookQuery->where('title', 'like', $like);
+                            });
+                    })
+                    ->orWhereHas('supplier', static function (Builder $supplierQuery) use ($like): void {
+                        $supplierQuery->where('name', 'like', $like);
+                    })
+                    ->orWhereHas('purchaseOrder', static function (Builder $poQuery) use ($like): void {
+                        $poQuery->where('po_code', 'like', $like);
+                    });
+            });
+        }
+
+        if ($lotOrigin !== '' && InventoryLotOrigin::tryFrom($lotOrigin) !== null) {
+            $query->where('origin_type', $lotOrigin);
+        }
+
+        match ($lotStatus) {
+            'available' => $query->whereRaw('remaining_quantity > reserved_quantity'),
+            'reserved' => $query->where('reserved_quantity', '>', 0),
+            'depleted' => $query->where('remaining_quantity', '<=', 0),
+            'active' => $query->where('remaining_quantity', '>', 0),
+            default => null,
+        };
+
+        return $query
+            ->orderBy('acquired_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->paginate($perPage, ['*'], $pageName)
+            ->withQueryString();
+    }
+
+    /**
+     * Trả về tổng số lượng đang được giữ chỗ (`reserved_quantity`) trên các lô tồn kho FIFO
+     * trong phạm vi chi nhánh được phép.
+     *
+     * @param  list<int>|null  $accessibleBranchIds
+     */
+    public function getTotalReservedUnits(?array $accessibleBranchIds = null, ?int $branchId = null): int
+    {
+        if (! Schema::hasTable('inventory_lots')) {
+            return 0;
+        }
+
+        $query = InventoryLot::query()
+            ->where('reserved_quantity', '>', 0);
+
+        if ($accessibleBranchIds !== null) {
+            $query->whereIn('branch_id', $accessibleBranchIds);
+        }
+
+        if ($branchId !== null && $branchId > 0) {
+            $query->where('branch_id', $branchId);
+        }
+
+        return (int) ($query->sum('reserved_quantity') ?? 0);
     }
 
     /**

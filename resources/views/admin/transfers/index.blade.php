@@ -91,7 +91,7 @@
             </x-admin.empty-state>
         @else
             <x-admin.data-table>
-                <thead>
+                <x-slot:head>
                     <tr>
                         <th>MÃ PHIẾU</th>
                         <th>LUỒNG ĐIỀU CHUYỂN</th>
@@ -100,56 +100,55 @@
                         <th>NGÀY TẠO</th>
                         <th class="bs-ad-th-action">THAO TÁC</th>
                     </tr>
-                </thead>
-                <tbody>
-                    @foreach ($transfers as $transfer)
-                        <tr>
-                            <td class="whitespace-nowrap">
-                                <a href="{{ route('admin.transfers.show', $transfer) }}" class="bs-ad-user-name text-[#007AFF] hover:underline">
-                                    {{ $transfer->transfer_code }}
-                                </a>
-                                @if ($transfer->parentTransfer)
-                                    <div class="bs-ad-muted-meta">
-                                        Chặng 2 của {{ $transfer->parentTransfer->transfer_code }}
-                                    </div>
-                                @endif
-                                @if ($transfer->linkedOrder)
-                                    <div class="bs-ad-muted-meta">
-                                        Gom hàng đơn: {{ $transfer->linkedOrder->order_code }}
-                                    </div>
-                                @endif
-                            </td>
-                            <td>
-                                <div class="bs-ad-branch-cell min-w-0">
-                                    <span class="text-sm font-medium text-[#1C1C1E] break-words">
-                                        {{ $transfer->sourceBranch?->name ?? '#'.$transfer->source_branch_id }}
-                                        <span class="text-[#8E8E93]" aria-hidden="true">→</span>
-                                        {{ $transfer->destinationBranch?->name ?? '#'.$transfer->destination_branch_id }}
-                                    </span>
-                                    @if ($transfer->notes)
-                                        <span class="bs-ad-muted-meta break-words">{{ \Illuminate\Support\Str::limit($transfer->notes, 90) }}</span>
-                                    @endif
+                </x-slot:head>
+
+                @foreach ($transfers as $transfer)
+                    <tr>
+                        <td class="whitespace-nowrap">
+                            <a href="{{ route('admin.transfers.show', $transfer) }}" class="bs-ad-user-name text-[#007AFF] hover:underline">
+                                {{ $transfer->transfer_code }}
+                            </a>
+                            @if ($transfer->parentTransfer)
+                                <div class="bs-ad-muted-meta">
+                                    Chặng 2 của {{ $transfer->parentTransfer->transfer_code }}
                                 </div>
-                            </td>
-                            <td class="whitespace-nowrap">
-                                {{ number_format((int) $transfer->items_count, 0, ',', '.') }} phiên bản
-                            </td>
-                            <td>
-                                <x-admin.status-badge :variant="$transfer->status->badgeVariant()">
-                                    {{ $transfer->status->label() }}
-                                </x-admin.status-badge>
-                            </td>
-                            <td class="whitespace-nowrap text-sm text-[#6E6E73]">
-                                {{ \App\Support\Formatters::formatDateTime($transfer->created_at) }}
-                            </td>
-                            <td class="bs-ad-td-action">
-                                <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.show', $transfer)">
-                                    Chi tiết
-                                </x-admin.button>
-                            </td>
-                        </tr>
-                    @endforeach
-                </tbody>
+                            @endif
+                            @if ($transfer->linkedOrder)
+                                <div class="bs-ad-muted-meta">
+                                    Gom hàng đơn: {{ $transfer->linkedOrder->order_code }}
+                                </div>
+                            @endif
+                        </td>
+                        <td>
+                            <div class="bs-ad-branch-cell min-w-0">
+                                <span class="text-sm font-medium text-[#1C1C1E] break-words">
+                                    {{ $transfer->sourceBranch?->name ?? '#'.$transfer->source_branch_id }}
+                                    <span class="text-[#8E8E93]" aria-hidden="true">→</span>
+                                    {{ $transfer->destinationBranch?->name ?? '#'.$transfer->destination_branch_id }}
+                                </span>
+                                @if ($transfer->notes)
+                                    <span class="bs-ad-muted-meta break-words">{{ \Illuminate\Support\Str::limit($transfer->notes, 90) }}</span>
+                                @endif
+                            </div>
+                        </td>
+                        <td class="whitespace-nowrap">
+                            {{ number_format((int) $transfer->items_count, 0, ',', '.') }} phiên bản
+                        </td>
+                        <td>
+                            <x-admin.status-badge :variant="$transfer->status->badgeVariant()">
+                                {{ $transfer->status->label() }}
+                            </x-admin.status-badge>
+                        </td>
+                        <td class="whitespace-nowrap text-sm text-[#6E6E73]">
+                            {{ \App\Support\Formatters::formatDateTime($transfer->created_at) }}
+                        </td>
+                        <td class="bs-ad-td-action">
+                            <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.show', $transfer)">
+                                Chi tiết
+                            </x-admin.button>
+                        </td>
+                    </tr>
+                @endforeach
             </x-admin.data-table>
 
             <x-admin.pagination :paginator="$transfers" />
