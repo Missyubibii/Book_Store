@@ -273,3 +273,13 @@ a.bs-pg-btn:hover {
 @import './admin.css';
 @import './admin-book-detail.css';
 @import './checkout.css';
+@import './supplier-portal.css';
+@import './central-warehouse.css';
+@import './executive-dashboard.css';
+@import './commercial-reports.css';
+@import './fulfillment-documents.css';
+@import './admin-global-search.css';
+@import './admin-notifications.css';
+@import './transfer-grid-branch.css';
+@import './procurement-pricing.css';
+@import './inventory-documents.css';

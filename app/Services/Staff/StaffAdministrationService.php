@@ -1157,7 +1157,10 @@ class StaffAdministrationService
                 userAgent: $userAgent,
             );
 
-            return $proposal->fresh(['user', 'branch', 'proposedBy']) ?? $proposal;
+            $createdProposal = $proposal->fresh(['user', 'branch', 'proposedBy']) ?? $proposal;
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyStaffApprovalRequested($createdProposal, $actor);
+
+            return $createdProposal;
         }, attempts: 5);
     }
 

@@ -293,6 +293,11 @@
                                     <x-admin.button variant="secondary" size="sm" :href="route('admin.books.show', $book)">
                                         Chi tiết
                                     </x-admin.button>
+                                    @if ($book->editions->isNotEmpty())
+                                        <x-admin.button variant="secondary" size="sm" :href="route('admin.books.show', ['book' => $book, 'tab' => 'pricing']) . '#commercial-pricing-section'">
+                                            Định giá
+                                        </x-admin.button>
+                                    @endif
                                     <x-admin.button variant="secondary" size="sm" :href="route('admin.books.edit', $book)">
                                         Sửa
                                     </x-admin.button>

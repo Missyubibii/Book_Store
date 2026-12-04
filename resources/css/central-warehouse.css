@@ -1,0 +1,611 @@
+/* ==========================================================================
+   Bảng điều khiển vận hành Kho trung tâm Book_Store (`CENTRAL_WH`)
+   Chuẩn giao diện Book_Store — Liquid White (#1E4D3B / #F5F5F7 / #1D1D1F)
+   Hỗ trợ co giãn liên tục 320px -> 1920px+ và phóng to 200% không tràn ngang.
+   ========================================================================== */
+
+.bs-cw-canvas {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(1rem, 1.8vw, 1.5rem);
+    min-width: 0;
+}
+
+/* ---------- Header gọn + Huy hiệu trạng thái + Thao tác nhanh ---------- */
+.bs-cw-header-card {
+    background: #ffffff;
+    border: 1px solid rgba(29, 29, 31, 0.08);
+    border-radius: 16px;
+    padding: clamp(1rem, 2vw, 1.375rem);
+    box-shadow: 0 1px 2px rgba(29, 29, 31, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.bs-cw-header-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.bs-cw-header-identity {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+    flex: 1 1 20rem;
+}
+
+.bs-cw-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    min-width: 0;
+}
+
+.bs-cw-title {
+    margin: 0;
+    font-size: clamp(1.25rem, 2vw, 1.625rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: #1d1d1f;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-code-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background: #f5f5f7;
+    border: 1px solid rgba(29, 29, 31, 0.12);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #1d1d1f;
+    white-space: nowrap;
+}
+
+.bs-cw-meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    font-size: 0.875rem;
+    color: #6e6e73;
+    min-width: 0;
+}
+
+.bs-cw-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-meta-item strong {
+    color: #1d1d1f;
+    font-weight: 600;
+}
+
+.bs-cw-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+/* ---------- Dải chỉ số phụ gọn (Secondary Metrics Strip) ---------- */
+.bs-cw-kpi-primary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: clamp(0.75rem, 1.4vw, 1rem);
+    min-width: 0;
+}
+
+.bs-cw-secondary-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+    gap: 0.625rem;
+    padding: 0.75rem;
+    background: #ffffff;
+    border: 1px solid rgba(29, 29, 31, 0.08);
+    border-radius: 14px;
+    min-width: 0;
+}
+
+.bs-cw-mini-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 10px;
+    background: #f5f5f7;
+    min-width: 0;
+}
+
+.bs-cw-mini-label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6e6e73;
+    line-height: 1.35;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-mini-value {
+    font-size: clamp(0.95rem, 1.3vw, 1.125rem);
+    font-weight: 700;
+    color: #1d1d1f;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-mini-value.is-brand {
+    color: #1e4d3b;
+}
+
+.bs-cw-mini-value.is-warning {
+    color: #b45309;
+}
+
+.bs-cw-mini-value.is-danger {
+    color: #c62828;
+}
+
+.bs-cw-mini-note {
+    font-size: 0.72rem;
+    color: #6e6e73;
+    line-height: 1.35;
+    overflow-wrap: break-word;
+}
+
+/* ---------- Hàng đợi "Công việc cần xử lý" ---------- */
+.bs-cw-task-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.bs-cw-task-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.625rem;
+    padding: 0.875rem 1rem;
+    border-radius: 12px;
+    border: 1px solid rgba(29, 29, 31, 0.09);
+    background: #ffffff;
+    text-decoration: none;
+    color: inherit;
+    min-height: 44px;
+    min-width: 0;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.bs-cw-task-card:hover,
+.bs-cw-task-card:focus-visible {
+    border-color: #1e4d3b;
+    box-shadow: 0 4px 14px rgba(30, 77, 59, 0.08);
+    transform: translateY(-1px);
+    outline: none;
+}
+
+.bs-cw-task-card.is-urgent {
+    border-left: 3px solid #c62828;
+    background: #fffafa;
+}
+
+.bs-cw-task-card.is-normal {
+    border-left: 3px solid #b45309;
+}
+
+.bs-cw-task-card.is-info {
+    border-left: 3px solid #1e4d3b;
+    background: #fafbfc;
+}
+
+.bs-cw-task-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.bs-cw-task-count {
+    font-size: clamp(1.25rem, 1.8vw, 1.5rem);
+    font-weight: 700;
+    line-height: 1.1;
+    color: #1d1d1f;
+    white-space: nowrap;
+}
+
+.bs-cw-task-unit {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6e6e73;
+    margin-left: 0.25rem;
+}
+
+.bs-cw-task-title {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #1d1d1f;
+    line-height: 1.35;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-task-desc {
+    margin: 0;
+    font-size: 0.78rem;
+    color: #6e6e73;
+    line-height: 1.4;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-task-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #1e4d3b;
+    margin-top: 0.15rem;
+}
+
+/* ---------- Phân tích Biến động & Phân bổ tồn kho (Native SVG/CSS) ---------- */
+.bs-cw-analytics-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: clamp(0.875rem, 1.6vw, 1.25rem);
+    min-width: 0;
+}
+
+@media (max-width: 1024px) {
+    .bs-cw-analytics-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.bs-cw-analytics-side {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(0.875rem, 1.6vw, 1.25rem);
+    min-width: 0;
+}
+
+.bs-cw-range-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    border-radius: 10px;
+    background: #f5f5f7;
+    border: 1px solid rgba(29, 29, 31, 0.08);
+}
+
+.bs-cw-range-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0.35rem 0.75rem;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: #6e6e73;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bs-cw-range-btn:hover,
+.bs-cw-range-btn:focus-visible {
+    color: #1d1d1f;
+    outline: none;
+}
+
+.bs-cw-range-btn.is-active {
+    background: #ffffff;
+    color: #1e4d3b;
+    box-shadow: 0 1px 2px rgba(29, 29, 31, 0.08);
+}
+
+.bs-cw-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.8rem;
+    color: #6e6e73;
+}
+
+.bs-cw-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.bs-cw-legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.bs-cw-legend-dot.is-in {
+    background: #1e4d3b;
+}
+
+.bs-cw-legend-dot.is-out {
+    background: #d97706;
+}
+
+.bs-cw-svg-wrap {
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+}
+
+.bs-cw-svg-chart {
+    width: 100%;
+    min-width: 300px;
+    height: auto;
+    display: block;
+}
+
+.bs-cw-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 0.5rem;
+    margin-top: 0.875rem;
+    padding-top: 0.875rem;
+    border-top: 1px solid rgba(29, 29, 31, 0.08);
+}
+
+.bs-cw-breakdown-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: 10px;
+    background: #f5f5f7;
+    min-width: 0;
+}
+
+.bs-cw-breakdown-chip-label {
+    font-size: 0.72rem;
+    color: #6e6e73;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-breakdown-chip-val {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #1d1d1f;
+}
+
+/* ---------- Thanh tiến trình phân bổ mạng lưới & Tuổi lô FIFO ---------- */
+.bs-cw-bar-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.bs-cw-bar-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.bs-cw-bar-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    font-size: 0.82rem;
+    min-width: 0;
+}
+
+.bs-cw-bar-label {
+    font-weight: 600;
+    color: #1d1d1f;
+    overflow-wrap: break-word;
+}
+
+.bs-cw-bar-value {
+    color: #6e6e73;
+    white-space: nowrap;
+}
+
+.bs-cw-bar-value strong {
+    color: #1d1d1f;
+}
+
+.bs-cw-bar-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: #f5f5f7;
+    overflow: hidden;
+}
+
+.bs-cw-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #2e7d5b;
+    min-width: 2px;
+    transition: width 220ms ease;
+}
+
+.bs-cw-bar-fill.is-central {
+    background: #1e4d3b;
+}
+
+.bs-cw-bar-fill.is-aging-fresh {
+    background: #1e4d3b;
+}
+
+.bs-cw-bar-fill.is-aging-mid {
+    background: #d97706;
+}
+
+.bs-cw-bar-fill.is-aging-old {
+    background: #c62828;
+}
+
+.bs-cw-bar-sub {
+    font-size: 0.74rem;
+    color: #6e6e73;
+    overflow-wrap: break-word;
+}
+
+/* ---------- Thanh Tab điều hướng vận hành ---------- */
+.bs-cw-tabs-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    min-width: 0;
+}
+
+.bs-cw-tablist {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.375rem;
+    overflow-x: auto;
+    padding: 0.375rem;
+    background: #ffffff;
+    border: 1px solid rgba(29, 29, 31, 0.08);
+    border-radius: 14px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+}
+
+.bs-cw-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 44px;
+    padding: 0.5rem 0.875rem;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #6e6e73;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.bs-cw-tab-btn:hover,
+.bs-cw-tab-btn:focus-visible {
+    background: #f5f5f7;
+    color: #1d1d1f;
+    outline: none;
+}
+
+.bs-cw-tab-btn.is-active,
+.bs-cw-tab-btn[aria-selected="true"] {
+    background: #1e4d3b;
+    color: #ffffff;
+}
+
+.bs-cw-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: rgba(29, 29, 31, 0.08);
+    color: #1d1d1f;
+}
+
+.bs-cw-tab-btn.is-active .bs-cw-tab-badge,
+.bs-cw-tab-btn[aria-selected="true"] .bs-cw-tab-badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.bs-cw-tabpanel[hidden] {
+    display: none;
+}
+
+/* ---------- Bảng vận hành 7 dòng + Cuộn có giới hạn ---------- */
+.bs-cw-table-section {
+    transition: opacity 160ms ease;
+    min-width: 0;
+}
+
+.bs-cw-table-section.is-loading {
+    opacity: 0.62;
+    pointer-events: none;
+}
+
+.bs-cw-profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 1rem;
+    min-width: 0;
+}
+
+.bs-cw-invariant-box {
+    background: #f5f5f7;
+    border: 1px solid rgba(29, 29, 31, 0.08);
+    border-radius: 12px;
+    padding: 1rem 1.125rem;
+}
+
+.bs-cw-invariant-list {
+    margin: 0.5rem 0 0;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.875rem;
+    color: #1d1d1f;
+    line-height: 1.5;
+}
+
+.bs-cw-direction-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.bs-cw-direction-pill.is-outbound {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.bs-cw-direction-pill.is-inbound {
+    background: #e6f4ea;
+    color: #1e4d3b;
+}

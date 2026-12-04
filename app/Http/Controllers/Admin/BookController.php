@@ -4,27 +4,37 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\AuditAction;
 use App\Enums\BookFormat;
 use App\Enums\BookStatus;
 use App\Enums\EditionStatus;
+use App\Enums\OrderStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Catalog\SaveBookEditionRequest;
 use App\Http\Requests\Admin\Catalog\SaveBookRequest;
 use App\Http\Requests\Admin\Catalog\UpdateBookStatusRequest;
+use App\Models\AuditLog;
 use App\Models\Author;
 use App\Models\Book;
 use App\Models\BookCategory;
 use App\Models\BookEdition;
 use App\Models\BookImage;
 use App\Models\BookTag;
+use App\Models\InventoryLot;
+use App\Models\OrderItem;
+use App\Models\OrderItemLotAllocation;
 use App\Models\Publisher;
+use App\Models\SupplierOffer;
+use App\Models\SupplierOfferHistory;
 use App\Services\Catalog\BookCatalogService;
 use App\Services\Catalog\BulkBookPublicationService;
+use App\Services\Procurement\ProcurementService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 
@@ -40,6 +50,7 @@ class BookController extends Controller
     public function __construct(
         private readonly BookCatalogService $bookCatalog,
         private readonly BulkBookPublicationService $bulkPublication,
+        private readonly ProcurementService $procurementService,
     ) {}
 
     /**
@@ -177,12 +188,25 @@ class BookController extends Controller
             ? $book->editions->firstWhere('id', $editingEditionId)
             : null;
 
+        $editionCommercialData = $this->buildEditionCommercialData($book);
+        $requestedEditionId = $request->integer('edition') ?: null;
+        $activeCommercialEditionId = ($requestedEditionId !== null && $book->editions->contains('id', $requestedEditionId))
+            ? $requestedEditionId
+            : ($book->editions->first()?->id ?? null);
+
+        $allowedTabs = ['overview', 'stock', 'suppliers', 'fifo', 'pricing', 'performance'];
+        $requestedTab = trim((string) $request->query('tab', 'overview'));
+        $activeCommercialTab = in_array($requestedTab, $allowedTabs, true) ? $requestedTab : 'overview';
+
         return view('admin.books.show', [
             'book' => $book,
             'statusOptions' => BookStatus::cases(),
             'formatOptions' => BookFormat::cases(),
             'editionStatusOptions' => EditionStatus::cases(),
             'editingEdition' => $editingEdition,
+            'editionCommercialData' => $editionCommercialData,
+            'activeCommercialEditionId' => $activeCommercialEditionId,
+            'activeCommercialTab' => $activeCommercialTab,
         ]);
     }
 
@@ -517,6 +541,89 @@ class BookController extends Controller
     }
 
     /**
+     * Cập nhật tường minh giá bán lẻ của một phiên bản sách kèm lý do và nhật ký kiểm toán nguyên tử.
+     *
+     * Entry point: PATCH /quan-tri/sach/{book}/phien-ban/{edition}/gia-ban (`admin.books.editions.price.update`)
+     * Bất biến:
+     * - Không bao giờ sửa đổi giá chụp lịch sử trên `order_items`, `orders`, `invoices` hoặc giá vốn `inventory_lots`.
+     * - Ghi nhật ký `AuditLog` trong cùng giao dịch cơ sở dữ liệu.
+     */
+    public function updateEditionPrice(Request $request, Book $book, BookEdition $edition): RedirectResponse
+    {
+        Gate::authorize('update', $book);
+
+        if ((int) $edition->book_id !== (int) $book->id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'price_vnd' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'compare_at_price_vnd' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ], [
+            'price_vnd.required' => 'Vui lòng nhập giá bán lẻ mới (VNĐ).',
+            'price_vnd.integer' => 'Giá bán lẻ phải là số nguyên VNĐ.',
+            'price_vnd.min' => 'Giá bán lẻ không được nhỏ hơn 0 VNĐ.',
+            'price_vnd.max' => 'Giá bán lẻ vượt quá giới hạn cho phép.',
+            'compare_at_price_vnd.integer' => 'Giá bìa / giá so sánh phải là số nguyên VNĐ.',
+            'compare_at_price_vnd.min' => 'Giá bìa / giá so sánh không được nhỏ hơn 0 VNĐ.',
+            'reason.required' => 'Vui lòng nhập lý do điều chỉnh giá bán để phục vụ kiểm toán.',
+            'reason.min' => 'Lý do điều chỉnh giá bán cần tối thiểu 3 ký tự.',
+            'reason.max' => 'Lý do điều chỉnh giá bán không được vượt quá 500 ký tự.',
+        ]);
+
+        $newPriceVnd = (int) $validated['price_vnd'];
+        $hasCompareAt = $request->has('compare_at_price_vnd') && $request->input('compare_at_price_vnd') !== '';
+        $newCompareAtVnd = $hasCompareAt ? (int) $validated['compare_at_price_vnd'] : null;
+        $reason = trim((string) $validated['reason']);
+
+        DB::transaction(function () use ($request, $edition, $newPriceVnd, $hasCompareAt, $newCompareAtVnd, $reason): void {
+            $freshEdition = BookEdition::query()->findOrFail($edition->id);
+
+            $oldValues = [
+                'price_vnd' => (int) $freshEdition->price_vnd,
+                'compare_at_price_vnd' => $freshEdition->compare_at_price_vnd !== null
+                    ? (int) $freshEdition->compare_at_price_vnd
+                    : null,
+            ];
+
+            $freshEdition->price_vnd = $newPriceVnd;
+            if ($request->has('compare_at_price_vnd')) {
+                $freshEdition->compare_at_price_vnd = $hasCompareAt ? $newCompareAtVnd : null;
+            }
+            $freshEdition->save();
+
+            AuditLog::query()->create([
+                'actor_id' => $request->user()?->id,
+                'action' => AuditAction::BookEditionUpdated,
+                'subject_type' => 'book_edition',
+                'subject_id' => $freshEdition->id,
+                'old_values' => $oldValues,
+                'new_values' => [
+                    'price_vnd' => (int) $freshEdition->price_vnd,
+                    'compare_at_price_vnd' => $freshEdition->compare_at_price_vnd !== null
+                        ? (int) $freshEdition->compare_at_price_vnd
+                        : null,
+                ],
+                'reason' => $reason,
+                'occurred_at' => now(),
+            ]);
+        });
+
+        return redirect()
+            ->route('admin.books.show', [
+                'book' => $book,
+                'edition' => $edition->id,
+                'tab' => 'pricing',
+            ])
+            ->with('success', sprintf(
+                'Đã cập nhật giá bán lẻ cho phiên bản "%s" thành %s và ghi nhận nhật ký kiểm toán.',
+                $edition->edition_label,
+                \App\Support\Formatters::formatVnd($newPriceVnd),
+            ));
+    }
+
+    /**
      * Xóa an toàn một phiên bản bán hàng thuộc tác phẩm.
      *
      * Entry point: DELETE /quan-tri/sach/{book}/phien-ban/{edition} (`admin.books.editions.destroy`)
@@ -537,6 +644,185 @@ class BookController extends Controller
         return redirect()
             ->route('admin.books.show', $book)
             ->with('success', "Đã xóa phiên bản \"{$label}\".");
+    }
+
+    /**
+     * Tổng hợp dữ liệu thương mại, tồn kho theo địa điểm, báo giá NCC, lô FIFO, phân tích giá bán
+     * và hiệu quả kinh doanh ở đúng cấp độ từng phiên bản (`BookEdition`).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildEditionCommercialData(Book $book): array
+    {
+        $hasLotsTable = Schema::hasTable('inventory_lots');
+        $hasOffersTable = Schema::hasTable('supplier_offers');
+        $hasHistoriesTable = Schema::hasTable('supplier_offer_histories');
+        $hasOrderItemsTable = Schema::hasTable('order_items') && Schema::hasTable('orders');
+        $hasLotAllocationsTable = Schema::hasTable('order_item_lot_allocations');
+
+        $result = [];
+
+        foreach ($book->editions as $edition) {
+            $editionId = (int) $edition->id;
+
+            // 1. Tồn kho theo địa điểm & danh sách lô FIFO
+            $stockByBranch = [];
+            $fifoLots = collect();
+            if ($hasLotsTable) {
+                $fifoLots = InventoryLot::query()
+                    ->with([
+                        'branch:id,code,name,type',
+                        'supplier:id,code,name',
+                        'purchaseOrder:id,po_code',
+                        'goodsReceipt:id,receipt_code',
+                    ])
+                    ->where('book_edition_id', $editionId)
+                    ->orderByRaw('CASE WHEN remaining_quantity > 0 THEN 0 ELSE 1 END')
+                    ->orderBy('acquired_at')
+                    ->orderBy('id')
+                    ->limit(30)
+                    ->get();
+
+                $remainingLots = InventoryLot::query()
+                    ->with('branch:id,code,name,type')
+                    ->where('book_edition_id', $editionId)
+                    ->where('remaining_quantity', '>', 0)
+                    ->get();
+
+                $branchGroups = [];
+                foreach ($remainingLots as $lot) {
+                    $branchKey = $lot->branch_id !== null ? (string) $lot->branch_id : 'unallocated';
+                    if (! isset($branchGroups[$branchKey])) {
+                        $branchGroups[$branchKey] = [
+                            'branch_id' => $lot->branch_id,
+                            'branch_name' => $lot->branch?->name ?? 'Chưa phân bổ (Tồn đầu kỳ)',
+                            'branch_code' => $lot->branch?->code ?? 'UNALLOCATED',
+                            'remaining_quantity' => 0,
+                            'reserved_quantity' => 0,
+                            'available_quantity' => 0,
+                            'lot_count' => 0,
+                        ];
+                    }
+                    $branchGroups[$branchKey]['remaining_quantity'] += (int) $lot->remaining_quantity;
+                    $branchGroups[$branchKey]['reserved_quantity'] += (int) $lot->reserved_quantity;
+                    $branchGroups[$branchKey]['available_quantity'] += $lot->availableQuantity();
+                    $branchGroups[$branchKey]['lot_count']++;
+                }
+                $stockByBranch = array_values($branchGroups);
+            }
+
+            // 2. Báo giá hiện hành & lịch sử báo giá nhà cung cấp
+            $supplierOffers = $hasOffersTable
+                ? SupplierOffer::query()
+                    ->with('supplier:id,code,name,status')
+                    ->where('book_edition_id', $editionId)
+                    ->orderByDesc('is_active')
+                    ->orderBy('quoted_unit_cost_vnd')
+                    ->orderBy('supplier_id')
+                    ->get()
+                : collect();
+
+            $offerHistories = $hasHistoriesTable
+                ? SupplierOfferHistory::query()
+                    ->with(['supplier:id,code,name', 'recordedBy:id,name'])
+                    ->where('book_edition_id', $editionId)
+                    ->orderByDesc('effective_at')
+                    ->orderByDesc('id')
+                    ->limit(20)
+                    ->get()
+                : collect();
+
+            // 3. Phân tích giá bán lẻ & giá vốn (không tự động sửa giá bán)
+            $pricingAnalysis = ($hasLotsTable && $hasOffersTable)
+                ? $this->procurementService->analyzeEditionPricing($edition, 'weighted_avg', 30.0)
+                : [
+                    'edition_id' => $editionId,
+                    'cost_basis' => 'weighted_avg',
+                    'target_margin_percent' => 30.0,
+                    'current_retail_price_vnd' => (int) $edition->price_vnd,
+                    'latest_acquisition_cost_vnd' => null,
+                    'best_supplier_quote_vnd' => null,
+                    'best_supplier_quote_supplier_name' => null,
+                    'weighted_avg_known_cost_vnd' => null,
+                    'highest_known_lot_cost_vnd' => null,
+                    'next_fifo_lot_cost_vnd' => null,
+                    'known_cost_remaining_units' => 0,
+                    'unknown_cost_remaining_units' => 0,
+                    'total_remaining_units' => 0,
+                    'reference_cost_vnd' => null,
+                    'suggested_retail_price_vnd' => null,
+                    'current_gross_profit_vnd' => null,
+                    'current_gross_margin_percent' => null,
+                    'is_below_cost' => false,
+                    'is_below_target_margin' => false,
+                    'warnings' => [],
+                    'cost_bases' => [],
+                    'formula_note' => 'Giá bán đề xuất = ceil(Giá vốn tham chiếu / (1 - Biên lợi nhuận gộp mục tiêu)).',
+                ];
+
+            // 4. Hiệu quả kinh doanh thực tế (loại trừ đơn đã hủy)
+            $orderCount = 0;
+            $unitsSold = 0;
+            $grossRevenueVnd = 0;
+            $allocatedCogsVnd = 0;
+            $knownCostSoldUnits = 0;
+            $unknownCostSoldUnits = 0;
+
+            if ($hasOrderItemsTable) {
+                $salesRow = OrderItem::query()
+                    ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                    ->where('order_items.book_edition_id', $editionId)
+                    ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+                    ->selectRaw('COUNT(DISTINCT order_items.order_id) as order_count')
+                    ->selectRaw('COALESCE(SUM(order_items.quantity), 0) as units_sold')
+                    ->selectRaw('COALESCE(SUM(order_items.line_total_vnd), 0) as gross_revenue_vnd')
+                    ->first();
+
+                $orderCount = (int) ($salesRow?->order_count ?? 0);
+                $unitsSold = (int) ($salesRow?->units_sold ?? 0);
+                $grossRevenueVnd = (int) ($salesRow?->gross_revenue_vnd ?? 0);
+            }
+
+            if ($hasLotAllocationsTable && $hasOrderItemsTable) {
+                $allocRow = OrderItemLotAllocation::query()
+                    ->join('orders', 'orders.id', '=', 'order_item_lot_allocations.order_id')
+                    ->where('order_item_lot_allocations.book_edition_id', $editionId)
+                    ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+                    ->selectRaw('COALESCE(SUM(CASE WHEN order_item_lot_allocations.unit_cost_vnd IS NOT NULL THEN (order_item_lot_allocations.quantity - order_item_lot_allocations.restored_quantity) * order_item_lot_allocations.unit_cost_vnd ELSE 0 END), 0) as known_cogs_vnd')
+                    ->selectRaw('COALESCE(SUM(CASE WHEN order_item_lot_allocations.unit_cost_vnd IS NOT NULL THEN (order_item_lot_allocations.quantity - order_item_lot_allocations.restored_quantity) ELSE 0 END), 0) as known_units')
+                    ->selectRaw('COALESCE(SUM(CASE WHEN order_item_lot_allocations.unit_cost_vnd IS NULL THEN (order_item_lot_allocations.quantity - order_item_lot_allocations.restored_quantity) ELSE 0 END), 0) as unknown_units')
+                    ->first();
+
+                $allocatedCogsVnd = (int) ($allocRow?->known_cogs_vnd ?? 0);
+                $knownCostSoldUnits = (int) ($allocRow?->known_units ?? 0);
+                $unknownCostSoldUnits = (int) ($allocRow?->unknown_units ?? 0);
+            }
+
+            $realizedGrossProfitVnd = $grossRevenueVnd - $allocatedCogsVnd;
+            $realizedMarginPercent = $grossRevenueVnd > 0
+                ? round(($realizedGrossProfitVnd / $grossRevenueVnd) * 100, 1)
+                : null;
+
+            $result[$editionId] = [
+                'stock_by_branch' => $stockByBranch,
+                'supplier_offers' => $supplierOffers,
+                'offer_histories' => $offerHistories,
+                'fifo_lots' => $fifoLots,
+                'pricing_analysis' => $pricingAnalysis,
+                'commercial_performance' => [
+                    'order_count' => $orderCount,
+                    'units_sold' => $unitsSold,
+                    'gross_revenue_vnd' => $grossRevenueVnd,
+                    'allocated_cogs_vnd' => $allocatedCogsVnd,
+                    'known_cost_sold_units' => $knownCostSoldUnits,
+                    'unknown_cost_sold_units' => $unknownCostSoldUnits,
+                    'realized_gross_profit_vnd' => $realizedGrossProfitVnd,
+                    'realized_margin_percent' => $realizedMarginPercent,
+                ],
+            ];
+        }
+
+        return $result;
     }
 
     /**

@@ -247,12 +247,20 @@ class OrderService
                 // Phân bổ chi nhánh xuất hàng / kiểm tra gom hàng khi hệ thống lô tồn kho FIFO đã hoạt động.
                 $fulfillmentBranchId = null;
                 $consolidationStatus = null;
+                $allocationReasonCode = null;
+                $allocationReason = null;
                 $hasInventoryLotsTable = Schema::hasTable('inventory_lots')
                     && class_exists(WarehouseInventoryService::class)
                     && class_exists(InventoryLot::class);
 
                 if ($fulfillmentMethod === FulfillmentMethod::BranchPickup && $pickupBranch !== null) {
                     $fulfillmentBranchId = $pickupBranch->id;
+                    $allocationReasonCode = 'branch_pickup_selected';
+                    $allocationReason = sprintf(
+                        'Khách hàng chọn nhận trực tiếp tại chi nhánh %s (%s).',
+                        $pickupBranch->name,
+                        $pickupBranch->code,
+                    );
 
                     if ($hasInventoryLotsTable && $printedEditionQuantities !== []) {
                         /** @var WarehouseInventoryService $warehouse */
@@ -287,10 +295,12 @@ class OrderService
                     if ($anyLotsExist) {
                         /** @var WarehouseInventoryService $warehouse */
                         $warehouse = app(WarehouseInventoryService::class);
-                        $bestBranchId = $warehouse->findBestFulfillmentBranch($printedEditionQuantities);
+                        $allocation = $warehouse->resolveBestFulfillmentBranch($printedEditionQuantities);
+                        $allocationReasonCode = $allocation['reason_code'];
+                        $allocationReason = $allocation['reason_label'];
 
-                        if ($bestBranchId !== null) {
-                            $fulfillmentBranchId = $bestBranchId;
+                        if ($allocation['branch_id'] !== null) {
+                            $fulfillmentBranchId = $allocation['branch_id'];
                         } else {
                             $consolidationStatus = 'pending_consolidation';
                         }
@@ -340,15 +350,19 @@ class OrderService
 
                 $order->load('items');
 
+                $placedNote = $consolidationStatus === 'pending_consolidation'
+                    ? 'Khách hàng đặt đơn hàng mới (COD) — '.($allocationReason ?? 'đơn cần gom hàng từ nhiều kho trước khi giao.')
+                    : ($allocationReason !== null
+                        ? 'Khách hàng đặt đơn hàng mới (COD). '.$allocationReason
+                        : 'Khách hàng đặt đơn hàng mới (thanh toán khi nhận hàng COD).');
+
                 $this->recordStatusHistory(
                     order: $order,
                     fromStatus: null,
                     toStatus: OrderStatus::PendingConfirmation,
                     actor: $customer,
                     actorType: 'customer',
-                    note: $consolidationStatus === 'pending_consolidation'
-                        ? 'Khách hàng đặt đơn hàng mới (COD) — đơn cần gom hàng từ nhiều kho trước khi giao.'
-                        : 'Khách hàng đặt đơn hàng mới (thanh toán khi nhận hàng COD).',
+                    note: Str::limit($placedNote, 500, ''),
                 );
 
                 if ($consolidationStatus === 'pending_consolidation') {
@@ -365,18 +379,22 @@ class OrderService
                     actor: $customer,
                     order: $order,
                     oldValues: null,
-                    newValues: [
+                    newValues: array_filter([
                         'order_code' => $order->order_code,
                         'status' => $order->status->value,
                         'fulfillment_method' => $order->fulfillment_method->value,
+                        'fulfillment_branch_id' => $fulfillmentBranchId,
+                        'consolidation_status' => $consolidationStatus,
+                        'allocation_reason_code' => $allocationReasonCode,
+                        'allocation_reason' => $allocationReason,
                         'payment_method' => $order->payment_method->value,
                         'payment_status' => $order->payment_status->value,
                         'item_count' => $order->items->count(),
                         'subtotal_vnd' => $order->subtotal_vnd,
                         'shipping_fee_vnd' => $order->shipping_fee_vnd,
                         'grand_total_vnd' => $order->grand_total_vnd,
-                    ],
-                    reason: 'Đặt đơn hàng mới từ cửa hàng trực tuyến.',
+                    ], static fn ($value): bool => $value !== null),
+                    reason: $allocationReason ?? 'Đặt đơn hàng mới từ cửa hàng trực tuyến.',
                 );
 
                 $isNewlyCreated = true;
@@ -398,6 +416,7 @@ class OrderService
 
         if ($isNewlyCreated) {
             $this->sendOrderPlacedNotification($customer, $freshOrder);
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyNewCustomerOrder($freshOrder);
         }
 
         return $freshOrder;
@@ -484,6 +503,7 @@ class OrderService
 
         $freshOrder = $updatedOrder->fresh(['items', 'payments', 'latestPayment', 'statusHistories.actor', 'pickupBranch', 'user']) ?? $updatedOrder;
         $this->sendOrderStatusUpdatedNotification($freshOrder, $cleanReason);
+        app(\App\Services\Notifications\AdminNotificationService::class)->notifyOrderCancelled($freshOrder, $customer, true);
 
         return $freshOrder;
     }
@@ -801,6 +821,7 @@ class OrderService
 
         $freshOrder = $updatedOrder->fresh(['items', 'payments', 'latestPayment', 'statusHistories.actor', 'pickupBranch', 'user']) ?? $updatedOrder;
         $this->sendOrderStatusUpdatedNotification($freshOrder, $cleanReason);
+        app(\App\Services\Notifications\AdminNotificationService::class)->notifyOrderCancelled($freshOrder, $actor, false);
 
         return $freshOrder;
     }

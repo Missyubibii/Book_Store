@@ -144,11 +144,11 @@ class SuperAdminPasswordRecoveryTest extends TestCase
         $this->assertStringNotContainsString((string) $superAdmin->password, (string) $serializedAudit);
         $this->assertSame(2, $audit->new_values['sessions_revoked_count'] ?? null);
 
-        // Đăng nhập thực tế bằng mật khẩu vừa khôi phục và vào được /quan-tri
+        // Đăng nhập thực tế bằng mật khẩu vừa khôi phục và tự động điều hướng vào /quan-tri
         $this->post('/dang-nhap', [
             'email' => 'superadmin@gmail.com',
             'password' => $newPassword,
-        ])->assertRedirect(route('home'));
+        ])->assertRedirect(route('admin.dashboard'));
 
         $this->get('/quan-tri')->assertOk();
     }

@@ -1,0 +1,791 @@
+/* ==========================================================================
+   Executive Administration Dashboard — Book_Store Liquid White
+   Fluid responsive (320px -> 1920px+ & 200% zoom), mobile-first, zero horizontal overflow.
+   ========================================================================== */
+
+.bs-ex-canvas {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(1rem, 2vw, 1.5rem);
+    min-width: 0;
+    color: var(--bs-text);
+}
+
+/* 1. Compact Header & Controls */
+.bs-ex-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    padding: clamp(1rem, 2vw, 1.25rem) clamp(1rem, 2.2vw, 1.5rem);
+    background-color: var(--bs-bg);
+    border: 1px solid var(--bs-border);
+    border-radius: 1rem;
+}
+
+.bs-ex-header-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+}
+
+.bs-ex-title {
+    margin: 0;
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: var(--bs-text);
+}
+
+.bs-ex-subtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+    color: var(--bs-text-secondary);
+    overflow-wrap: break-word;
+}
+
+.bs-ex-header-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.bs-ex-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--bs-border);
+}
+
+.bs-ex-period-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+}
+
+.bs-ex-period-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0 0.875rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+    color: var(--bs-text);
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.bs-ex-period-pill:hover {
+    background-color: var(--bs-surface);
+    border-color: #D2D2D7;
+    color: var(--bs-accent);
+}
+
+.bs-ex-period-pill.is-active {
+    background-color: var(--bs-accent);
+    border-color: var(--bs-accent);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+.bs-ex-branch-form {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.bs-ex-branch-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--bs-text-secondary);
+    white-space: nowrap;
+}
+
+.bs-ex-branch-select {
+    min-height: 2.75rem;
+    min-width: min(100%, 14rem);
+    max-width: 100%;
+    padding: 0 2rem 0 0.75rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-surface);
+    color: var(--bs-text);
+    font-size: 1rem;
+    font-weight: 500;
+}
+
+.bs-ex-custom-panel {
+    margin-top: 0.25rem;
+    padding: 0.875rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-surface);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+}
+
+.bs-ex-custom-panel[hidden] {
+    display: none !important;
+}
+
+.bs-ex-custom-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+.bs-ex-custom-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    flex: 1 1 10rem;
+    min-width: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-custom-field input[type="date"] {
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+    color: var(--bs-text);
+    font-size: 1rem;
+}
+
+.bs-ex-custom-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.bs-ex-alert-inline {
+    margin: 0.5rem 0 0;
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--bs-danger-border);
+    background-color: var(--bs-danger-bg);
+    color: var(--bs-danger);
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+/* 2. Primary Financial KPIs (6 cards) */
+.bs-ex-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+}
+
+.bs-ex-section-title {
+    margin: 0;
+    font-size: clamp(1rem, 1.4vw, 1.125rem);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--bs-text);
+}
+
+.bs-ex-section-note {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+    gap: 0.875rem;
+}
+
+.bs-ex-kpi-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 1rem 1.125rem;
+    background-color: var(--bs-bg);
+    border: 1px solid var(--bs-border);
+    border-radius: 0.875rem;
+    min-width: 0;
+}
+
+.bs-ex-kpi-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--bs-text-secondary);
+    line-height: 1.35;
+}
+
+.bs-ex-kpi-value {
+    font-size: clamp(1.25rem, 1.8vw, 1.5rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--bs-text);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: break-word;
+}
+
+.bs-ex-kpi-value.is-success { color: var(--bs-success); }
+.bs-ex-kpi-value.is-brand { color: var(--bs-accent); }
+.bs-ex-kpi-value.is-warning { color: var(--bs-warning); }
+.bs-ex-kpi-value.is-danger { color: var(--bs-danger); }
+
+.bs-ex-kpi-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-delta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-ex-delta.is-up {
+    background-color: var(--bs-success-bg);
+    color: var(--bs-success);
+}
+
+.bs-ex-delta.is-down {
+    background-color: var(--bs-danger-bg);
+    color: var(--bs-danger);
+}
+
+.bs-ex-delta.is-flat {
+    background-color: var(--bs-surface);
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-kpi-subtext {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+    line-height: 1.4;
+}
+
+.bs-ex-finance-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    background-color: var(--bs-surface);
+    border-radius: 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-finance-strip strong {
+    color: var(--bs-text);
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-ex-disclosure {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--bs-warning-border);
+    background-color: var(--bs-warning-bg);
+    color: var(--bs-warning);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}
+
+/* 3. Two-column & asymmetric layout grids */
+.bs-ex-grid-charts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.bs-ex-grid-2 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+@media (min-width: 1024px) {
+    .bs-ex-grid-charts {
+        grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    }
+
+    .bs-ex-grid-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* Charts & Tabs */
+.bs-ex-chart-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: 0.625rem;
+    background-color: var(--bs-surface);
+}
+
+.bs-ex-chart-tab {
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background-color: transparent;
+    color: var(--bs-text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.bs-ex-chart-tab.is-active {
+    background-color: var(--bs-bg);
+    color: var(--bs-accent);
+    box-shadow: 0 1px 2px rgba(29, 29, 31, 0.08);
+}
+
+.bs-ex-chart-panel[hidden] {
+    display: none !important;
+}
+
+.bs-ex-chart-stage {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    padding-top: 0.5rem;
+}
+
+.bs-ex-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 240px;
+    overflow: visible;
+}
+
+.bs-ex-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+    margin-top: 0.75rem;
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.bs-ex-legend-swatch {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.bs-ex-tooltip {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    z-index: 10;
+    max-width: min(100%, 17rem);
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.625rem;
+    background-color: var(--bs-text);
+    color: #FFFFFF;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    pointer-events: none;
+    box-shadow: 0 8px 20px rgba(29, 29, 31, 0.16);
+}
+
+.bs-ex-tooltip[hidden] {
+    display: none !important;
+}
+
+.bs-ex-chart-hit {
+    cursor: pointer;
+    transition: opacity 120ms ease;
+}
+
+.bs-ex-chart-hit:hover,
+.bs-ex-chart-hit:focus-visible {
+    opacity: 0.85;
+}
+
+/* Order status distribution bars */
+.bs-ex-status-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.bs-ex-status-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.bs-ex-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+}
+
+.bs-ex-status-count {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--bs-text);
+}
+
+.bs-ex-bar-track {
+    width: 100%;
+    height: 0.4375rem;
+    border-radius: 999px;
+    background-color: var(--bs-surface);
+    overflow: hidden;
+}
+
+.bs-ex-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--bs-accent);
+}
+
+.bs-ex-bar-fill.is-success { background-color: var(--bs-success); }
+.bs-ex-bar-fill.is-warning { background-color: #D97706; }
+.bs-ex-bar-fill.is-danger { background-color: var(--bs-danger); }
+.bs-ex-bar-fill.is-info { background-color: #2563EB; }
+.bs-ex-bar-fill.is-brand { background-color: var(--bs-accent); }
+
+/* 4. Management Alerts */
+.bs-ex-alert-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.bs-ex-alert-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 0.875rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+}
+
+.bs-ex-alert-row.is-urgent {
+    border-color: var(--bs-danger-border);
+    background-color: var(--bs-danger-bg);
+}
+
+.bs-ex-alert-row.is-normal {
+    border-color: var(--bs-warning-border);
+    background-color: var(--bs-warning-bg);
+}
+
+.bs-ex-alert-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+.bs-ex-alert-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.bs-ex-alert-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--bs-text);
+}
+
+.bs-ex-alert-desc {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-alert-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    flex-shrink: 0;
+}
+
+.bs-ex-alert-metric {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--bs-text);
+    white-space: nowrap;
+}
+
+/* 5 & 6. Inventory Snapshot & Operational Summary */
+.bs-ex-scope-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background-color: var(--bs-accent-tint);
+    color: var(--bs-accent);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.bs-ex-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 0.625rem;
+}
+
+.bs-ex-stat-tile {
+    padding: 0.75rem 0.875rem;
+    border-radius: 0.75rem;
+    background-color: var(--bs-surface);
+    min-width: 0;
+}
+
+.bs-ex-stat-label {
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+    line-height: 1.35;
+}
+
+.bs-ex-stat-value {
+    margin-top: 0.25rem;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--bs-text);
+    overflow-wrap: break-word;
+}
+
+.bs-ex-stat-value.is-warning { color: var(--bs-warning); }
+.bs-ex-stat-value.is-danger { color: var(--bs-danger); }
+.bs-ex-stat-value.is-brand { color: var(--bs-accent); }
+
+.bs-ex-ops-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.5rem;
+    margin-top: 0.875rem;
+}
+
+.bs-ex-ops-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+    font-size: 0.8125rem;
+    color: var(--bs-text-secondary);
+    text-decoration: none;
+    min-height: 2.75rem;
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.bs-ex-ops-item:hover {
+    border-color: var(--bs-accent);
+    background-color: var(--bs-accent-tint);
+    color: var(--bs-text);
+}
+
+.bs-ex-ops-item strong {
+    color: var(--bs-text);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 7. Top Books & Recent Orders */
+.bs-ex-book-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.bs-ex-book-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+    min-width: 0;
+}
+
+.bs-ex-book-thumb {
+    width: 2.5rem;
+    height: 3.375rem;
+    border-radius: 0.375rem;
+    object-fit: cover;
+    background-color: var(--bs-surface);
+    flex-shrink: 0;
+}
+
+.bs-ex-book-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 3.375rem;
+    border-radius: 0.375rem;
+    background-color: var(--bs-accent-tint);
+    color: var(--bs-accent);
+    font-size: 0.75rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.bs-ex-book-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.bs-ex-book-title {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--bs-text);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bs-ex-book-title:hover {
+    color: var(--bs-accent);
+    text-decoration: underline;
+}
+
+.bs-ex-book-meta {
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bs-ex-book-stats {
+    text-align: right;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-ex-book-qty {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--bs-accent);
+}
+
+.bs-ex-book-rev {
+    font-size: 0.75rem;
+    color: var(--bs-text-secondary);
+}
+
+/* 8. Secondary System Summary & Activity Feed */
+.bs-ex-system-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.75rem;
+}
+
+.bs-ex-system-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid var(--bs-border);
+    background-color: var(--bs-bg);
+    text-decoration: none;
+    color: var(--bs-text);
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.bs-ex-system-tile:hover {
+    border-color: var(--bs-accent);
+    background-color: var(--bs-surface);
+}
+
+.bs-ex-audit-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.bs-ex-audit-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.625rem;
+    background-color: var(--bs-surface);
+    font-size: 0.8125rem;
+}
+
+.bs-ex-empty {
+    padding: 1.5rem 1rem;
+    text-align: center;
+    font-size: 0.875rem;
+    color: var(--bs-text-secondary);
+}
+
+.bs-ex-num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}

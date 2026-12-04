@@ -65,9 +65,15 @@
                 action="{{ route('admin.procurement.store') }}"
                 class="bs-ad-form-stack"
                 data-po-form
+                data-po-comparison-url="{{ route('admin.procurement.supplier-comparison') }}"
+                data-po-quick-supplier-url="{{ route('admin.procurement.quick-supplier') }}"
+        data-po-quick-offer-url="{{ route('admin.procurement.quick-offer') }}"
                 novalidate
             >
                 @csrf
+                <script type="application/json" data-po-offers-map>@json($supplierOffersMap ?? [])</script>
+
+                <div class="bs-pp-inline-notice bs-hidden" role="status" aria-live="polite" data-po-pricing-notice></div>
 
                 <div class="bs-ad-form-grid-3">
                     <x-admin.form-field
@@ -76,20 +82,31 @@
                         :required="true"
                         :error="$errors->first('supplier_id')"
                     >
-                        <select
-                            id="po-supplier-id"
-                            name="supplier_id"
-                            required
-                            class="bs-ad-select @error('supplier_id') bs-ad-input-error @enderror"
-                            @error('supplier_id') aria-invalid="true" @enderror
-                        >
-                            <option value="">-- Chọn nhà cung cấp --</option>
-                            @foreach ($suppliers as $supplier)
-                                <option value="{{ $supplier->id }}" @selected((string) old('supplier_id', request('supplier_id')) === (string) $supplier->id)>
-                                    {{ $supplier->name }} ({{ $supplier->code }})
-                                </option>
-                            @endforeach
-                        </select>
+                        <div class="bs-pp-supplier-row">
+                            <select
+                                id="po-supplier-id"
+                                name="supplier_id"
+                                required
+                                class="bs-ad-select @error('supplier_id') bs-ad-input-error @enderror"
+                                @error('supplier_id') aria-invalid="true" @enderror
+                            >
+                                <option value="">-- Chọn nhà cung cấp --</option>
+                                @foreach ($suppliers as $supplier)
+                                    <option value="{{ $supplier->id }}" @selected((string) old('supplier_id', request('supplier_id')) === (string) $supplier->id)>
+                                        {{ $supplier->name }} ({{ $supplier->code }})
+                                    </option>
+                                @endforeach
+                            </select>
+                            <x-admin.button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                class="bs-pp-quick-add-btn"
+                                data-po-quick-supplier-open
+                            >
+                                + Thêm nhà cung cấp
+                            </x-admin.button>
+                        </div>
                     </x-admin.form-field>
 
                     <x-admin.form-field
@@ -236,6 +253,20 @@
                                         </x-admin.button>
                                     </div>
                                 </div>
+                                <div class="bs-pp-row-toolbar">
+                                    <span class="bs-pp-quote-status" data-po-row-quote-status>
+                                        Chọn phiên bản sách để đối chiếu hoặc so sánh báo giá giữa các nhà cung cấp.
+                                    </span>
+                                    <x-admin.button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        class="bs-pp-compare-trigger"
+                                        data-po-compare-btn
+                                    >
+                                        So sánh giá cung ứng
+                                    </x-admin.button>
+                                </div>
                             </div>
                         @endforeach
                     </div>
@@ -320,6 +351,20 @@
                                     </x-admin.button>
                                 </div>
                             </div>
+                            <div class="bs-pp-row-toolbar">
+                                <span class="bs-pp-quote-status" data-po-row-quote-status>
+                                    Chọn phiên bản sách để đối chiếu hoặc so sánh báo giá giữa các nhà cung cấp.
+                                </span>
+                                <x-admin.button
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
+                                    class="bs-pp-compare-trigger"
+                                    data-po-compare-btn
+                                >
+                                    So sánh giá cung ứng
+                                </x-admin.button>
+                            </div>
                         </div>
                     </template>
 
@@ -376,5 +421,216 @@
             </form>
         </div>
     </x-admin.content-card>
+
+    {{-- 1. Hộp thoại dùng chung So sánh báo giá Nhà cung cấp (Top-3 tăng tiến) --}}
+    <x-admin.modal
+        id="po-supplier-comparison-modal"
+        title="So sánh giá cung ứng nhà cung cấp"
+        size="lg"
+    >
+        <div class="bs-pp-compare-header">
+            <div class="min-w-0">
+                <h3 class="bs-pp-compare-edition-title" data-compare-edition-title>Đang tải phiên bản sách...</h3>
+                <div class="bs-pp-compare-meta" data-compare-meta></div>
+            </div>
+            @can('manage', \App\Models\Supplier::class)
+                <x-admin.button type="button" variant="secondary" size="sm" data-compare-open-quick-offer>
+                    + Ghi nhận báo giá
+                </x-admin.button>
+            @endcan
+        </div>
+
+        @can('manage', \App\Models\Supplier::class)
+            <div class="bs-hidden border border-[#E5E5EA] rounded-xl p-3.5 bg-[#F5F5F7] mb-3" data-compare-quick-offer-panel>
+                <div class="text-sm font-semibold text-[#1D1D1F] mb-2">Ghi nhận báo giá nhà cung cấp (Quản trị viên nhập)</div>
+                <div class="bs-pp-inline-notice bs-pp-inline-notice-danger bs-hidden mb-2" data-qo-error></div>
+                <form class="bs-ad-form-stack" data-compare-quick-offer-form novalidate>
+                    <x-admin.form-field label="Nhà cung cấp" for="qo-supplier-id" :required="true">
+                        <select id="qo-supplier-id" name="supplier_id" class="bs-ad-select" required>
+                            <option value="">-- Chọn nhà cung cấp --</option>
+                            @foreach ($suppliers as $sup)
+                                <option value="{{ $sup->id }}">{{ $sup->name }} ({{ $sup->code }})</option>
+                            @endforeach
+                        </select>
+                    </x-admin.form-field>
+                    @include('admin.suppliers.partials.offer-fields', [
+                        'idPrefix' => 'qo',
+                        'useOldValues' => false,
+                        'showErrors' => false,
+                    ])
+                    <div class="bs-ad-inline-actions">
+                        <x-admin.button type="submit" variant="primary" size="sm" data-qo-submit>
+                            Lưu báo giá &amp; cập nhật bảng so sánh
+                        </x-admin.button>
+                        <x-admin.button type="button" variant="secondary" size="sm" data-qo-cancel>
+                            Đóng
+                        </x-admin.button>
+                    </div>
+                </form>
+            </div>
+        @endcan
+
+        <div class="bs-pp-selected-banner bs-hidden" data-compare-selected-banner></div>
+
+        <p class="bs-ad-muted-meta" data-compare-status>Chọn một dòng sản phẩm để xem bảng xếp hạng báo giá.</p>
+
+        <div class="bs-pp-compare-list" data-compare-list></div>
+
+        <div class="bs-pp-compare-footer">
+            <span class="bs-pp-compare-count" data-compare-count></span>
+            <div class="bs-pp-compare-pager">
+                <x-admin.button type="button" variant="secondary" size="sm" class="bs-hidden" data-compare-collapse>
+                    Thu gọn
+                </x-admin.button>
+                <x-admin.button type="button" variant="secondary" size="sm" class="bs-hidden" data-compare-load-more>
+                    Xem thêm
+                </x-admin.button>
+                <x-admin.button type="button" variant="secondary" size="sm" data-ui-modal-close>
+                    Đóng
+                </x-admin.button>
+            </div>
+        </div>
+    </x-admin.modal>
+
+    {{-- 2. Hộp thoại xác nhận đổi Nhà cung cấp cho toàn bộ PO (Bất biến 1 PO = 1 NCC) --}}
+    <x-admin.modal
+        id="po-supplier-switch-modal"
+        title="Xác nhận đổi nhà cung cấp cho toàn bộ đơn đặt mua"
+        size="md"
+    >
+        <p class="text-sm text-[#3A3A3C] leading-relaxed" data-switch-message>
+            Một đơn đặt mua chỉ áp dụng cho duy nhất một nhà cung cấp. Việc chuyển đổi sẽ áp dụng cho toàn bộ đơn đặt mua hiện tại.
+        </p>
+
+        <x-slot:footer>
+            <x-admin.button type="button" variant="secondary" size="sm" data-switch-cancel>
+                Giữ nguyên nhà cung cấp cũ
+            </x-admin.button>
+            <x-admin.button type="button" variant="primary" size="sm" data-switch-confirm>
+                Xác nhận đổi nhà cung cấp
+            </x-admin.button>
+        </x-slot:footer>
+    </x-admin.modal>
+
+    {{-- 3. Hộp thoại Tạo nhanh Nhà cung cấp mới (không làm mất dòng PO đang nhập) --}}
+    <x-admin.modal
+        id="po-quick-supplier-modal"
+        title="Thêm nhanh nhà cung cấp mới"
+        size="lg"
+    >
+        <form class="bs-ad-form-stack" data-quick-supplier-form novalidate>
+            <p class="bs-ad-help">
+                Nhà cung cấp mới sẽ được tạo ở trạng thái Đang hoạt động, ghi nhận nhật ký kiểm toán và tự động chọn cho đơn đặt mua này (không tự tạo tài khoản đăng nhập Cổng nhà cung cấp).
+            </p>
+
+            <div class="bs-pp-inline-notice bs-pp-inline-notice-danger bs-hidden" role="alert" data-qs-general-error></div>
+
+            <div class="bs-ad-form-grid-2">
+                <x-admin.form-field label="Tên nhà cung cấp" for="qs-supplier-name" :required="true">
+                    <input
+                        id="qs-supplier-name"
+                        name="name"
+                        type="text"
+                        maxlength="180"
+                        required
+                        placeholder="Ví dụ: Công ty Phát hành Sách Minh Long"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="name"></p>
+                </x-admin.form-field>
+
+                <x-admin.form-field label="Mã nhà cung cấp (Để trống tự sinh)" for="qs-supplier-code">
+                    <input
+                        id="qs-supplier-code"
+                        name="code"
+                        type="text"
+                        maxlength="32"
+                        placeholder="Ví dụ: NCC-MINHLONG"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="code"></p>
+                </x-admin.form-field>
+            </div>
+
+            <div class="bs-ad-form-grid-3">
+                <x-admin.form-field label="Người liên hệ" for="qs-contact-name">
+                    <input
+                        id="qs-contact-name"
+                        name="contact_name"
+                        type="text"
+                        maxlength="120"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="contact_name"></p>
+                </x-admin.form-field>
+
+                <x-admin.form-field label="Số điện thoại" for="qs-contact-phone">
+                    <input
+                        id="qs-contact-phone"
+                        name="contact_phone"
+                        type="text"
+                        maxlength="30"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="contact_phone"></p>
+                </x-admin.form-field>
+
+                <x-admin.form-field label="Email liên hệ" for="qs-contact-email">
+                    <input
+                        id="qs-contact-email"
+                        name="contact_email"
+                        type="email"
+                        maxlength="255"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="contact_email"></p>
+                </x-admin.form-field>
+            </div>
+
+            <div class="bs-ad-form-grid-2">
+                <x-admin.form-field label="Mã số thuế" for="qs-tax-code">
+                    <input
+                        id="qs-tax-code"
+                        name="tax_code"
+                        type="text"
+                        maxlength="40"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="tax_code"></p>
+                </x-admin.form-field>
+
+                <x-admin.form-field label="Địa chỉ" for="qs-address">
+                    <input
+                        id="qs-address"
+                        name="address"
+                        type="text"
+                        maxlength="500"
+                        class="bs-ad-input"
+                    >
+                    <p class="bs-ad-field-error bs-hidden" data-qs-error="address"></p>
+                </x-admin.form-field>
+            </div>
+
+            <x-admin.form-field label="Ghi chú nội bộ" for="qs-notes">
+                <textarea
+                    id="qs-notes"
+                    name="notes"
+                    rows="2"
+                    maxlength="2000"
+                    class="bs-ad-textarea"
+                ></textarea>
+                <p class="bs-ad-field-error bs-hidden" data-qs-error="notes"></p>
+            </x-admin.form-field>
+
+            <div class="bs-ad-form-footer-bar">
+                <x-admin.button type="button" variant="secondary" size="sm" data-ui-modal-close>
+                    Hủy bỏ
+                </x-admin.button>
+                <x-admin.button type="submit" variant="primary" size="sm" data-quick-supplier-submit>
+                    Lưu và chọn nhà cung cấp
+                </x-admin.button>
+            </div>
+        </form>
+    </x-admin.modal>
 </div>
 @endsection

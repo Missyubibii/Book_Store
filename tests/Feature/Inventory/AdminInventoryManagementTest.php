@@ -172,7 +172,26 @@ class AdminInventoryManagementTest extends TestCase
             'status' => $editionStatus,
         ]);
 
+        if ($format === BookFormat::Printed && $stockQuantity > 0) {
+            app(\App\Services\Inventory\WarehouseInventoryService::class)->createLot([
+                'book_edition_id' => $edition->id,
+                'branch_id' => $this->centralWarehouseId(),
+                'origin_type' => \App\Enums\InventoryLotOrigin::ManualReceipt,
+                'unit_cost_vnd' => null,
+                'original_quantity' => $stockQuantity,
+                'remaining_quantity' => $stockQuantity,
+                'acquired_at' => now()->subDay(),
+            ]);
+        }
+
         return ['book' => $book, 'edition' => $edition];
+    }
+
+    private function centralWarehouseId(): int
+    {
+        return (int) Branch::query()
+            ->where('type', BranchType::CentralWarehouse->value)
+            ->value('id');
     }
 
     public function test_manual_stock_receipt_updates_stock_atomically_and_records_movement_and_audit(): void
@@ -187,22 +206,31 @@ class AdminInventoryManagementTest extends TestCase
             ->assertSee('Quản lý kho hàng')
             ->assertSee('Nhà Giả Kim');
 
-        $response = $this->actingAs($admin)
+        // Tuyến nhập kho trực tiếp cũ phải bị chặn và điều hướng sang quy trình Chứng từ kho có phê duyệt
+        $this->actingAs($admin)
             ->from(route('admin.inventory.index'))
             ->post(route('admin.inventory.receive', $edition), [
+                'branch_id' => $this->centralWarehouseId(),
                 'quantity' => 15,
-                'reason' => 'Nhập hàng từ nhà phát hành đợt 1',
-                'notes' => 'Phiếu nhập PN-001',
-                'idempotency_key' => (string) Str::uuid(),
-            ]);
+                'reason' => 'Thử nhập trực tiếp cũ',
+            ])
+            ->assertRedirect(route('admin.inventory-documents.create'))
+            ->assertSessionHas('error');
 
-        $response->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        $this->assertSame(4, $edition->fresh()->stock_quantity);
+
+        // Tầng dịch vụ nội bộ OrderInventoryService::receiveStock vẫn hoạt động nguyên tử cho InventoryDocumentService
+        $movement = app(OrderInventoryService::class)->receiveStock(
+            edition: $edition,
+            quantity: 15,
+            actor: $admin,
+            reason: 'Nhập hàng từ nhà phát hành đợt 1',
+            notes: 'Phiếu nhập PN-001',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
         $this->assertSame(19, $edition->fresh()->stock_quantity);
-
-        $movement = InventoryMovement::query()->where('book_edition_id', $edition->id)->first();
-        $this->assertNotNull($movement);
         $this->assertNull($movement->order_id);
         $this->assertSame($admin->id, $movement->actor_id);
         $this->assertSame(InventoryMovementType::ManualReceipt, $movement->movement_type);
@@ -231,23 +259,22 @@ class AdminInventoryManagementTest extends TestCase
         $admin = $this->createSuperAdmin();
         $product = $this->createCatalogProduct('Đắc Nhân Tâm', 95000, 5);
         $edition = $product['edition'];
+        $inventoryService = app(OrderInventoryService::class);
 
         // 1. Xuất kho hợp lệ: 5 -> 2
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.issue', $edition), [
-                'quantity' => 3,
-                'reason' => 'Xuất hủy sách hư hại do vận chuyển',
-                'notes' => 'Biên bản BB-01',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        $movement = $inventoryService->issueStock(
+            edition: $edition,
+            quantity: 3,
+            actor: $admin,
+            reason: 'Xuất hủy sách hư hại do vận chuyển',
+            notes: 'Biên bản BB-01',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+            purpose: 'damaged',
+            referenceCode: 'BB-01',
+        );
 
         $this->assertSame(2, $edition->fresh()->stock_quantity);
-
-        $movement = InventoryMovement::query()->where('book_edition_id', $edition->id)->first();
-        $this->assertNotNull($movement);
         $this->assertNull($movement->order_id);
         $this->assertSame(InventoryMovementType::ManualIssue, $movement->movement_type);
         $this->assertSame('Xuất kho thủ công', $movement->movement_type->label());
@@ -257,29 +284,18 @@ class AdminInventoryManagementTest extends TestCase
 
         $this->assertSame(1, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
 
-        // 2. Xuất vượt tồn kho hiện có (yêu cầu 3 khi chỉ còn 2): từ chối, không ghi thêm movement/audit
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.issue', $edition), [
-                'quantity' => 3,
-                'reason' => 'Xuất vượt tồn kho',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('error');
-
-        $this->assertSame(2, $edition->fresh()->stock_quantity);
-        $this->assertSame(1, InventoryMovement::query()->where('book_edition_id', $edition->id)->count());
-        $this->assertSame(1, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
-
-        // 3. Kiểm tra tầng dịch vụ ném ngoại lệ mã 422 khi xuất quá tồn kho
+        // 2. Xuất vượt tồn kho hiện có (yêu cầu 10 khi chỉ còn 2): ném ngoại lệ mã 422, không ghi thêm movement/audit
         try {
-            app(OrderInventoryService::class)->issueStock($edition, 10, $admin, 'Kiểm tra ngoại lệ 422');
+            $inventoryService->issueStock($edition, 10, $admin, 'Kiểm tra ngoại lệ 422', null, null, $this->centralWarehouseId());
             $this->fail('Phải ném DomainInvariantException khi xuất kho vượt tồn.');
         } catch (DomainInvariantException $exception) {
             $this->assertSame(422, $exception->statusCode);
             $this->assertSame('inventory.insufficient_stock', $exception->invariantCode);
         }
+
+        $this->assertSame(2, $edition->fresh()->stock_quantity);
+        $this->assertSame(1, InventoryMovement::query()->where('book_edition_id', $edition->id)->count());
+        $this->assertSame(1, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
     }
 
     public function test_stock_count_adjustment_computes_delta_handles_noop_and_rejects_invalid_targets(): void
@@ -287,36 +303,34 @@ class AdminInventoryManagementTest extends TestCase
         $admin = $this->createSuperAdmin();
         $product = $this->createCatalogProduct('Tuổi Trẻ Đáng Giá Bao Nhiêu', 85000, 10);
         $edition = $product['edition'];
+        $inventoryService = app(OrderInventoryService::class);
 
         // 1. No-op khi target === current (10 === 10): không ghi movement và không ghi audit
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $edition), [
-                'target_quantity' => 10,
-                'reason' => 'Kiểm kê định kỳ khớp số liệu',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success', 'Số lượng tồn kho không thay đổi.');
+        $noop = $inventoryService->adjustStock(
+            edition: $edition,
+            targetQuantity: 10,
+            actor: $admin,
+            reason: 'Kiểm kê định kỳ khớp số liệu',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
+        $this->assertNull($noop);
         $this->assertSame(10, $edition->fresh()->stock_quantity);
         $this->assertSame(0, InventoryMovement::query()->count());
         $this->assertSame(0, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
 
         // 2. Điều chỉnh giảm (10 -> 7, delta = -3)
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $edition), [
-                'target_quantity' => 7,
-                'reason' => 'Kiểm kê thực tế hao hụt 3 cuốn',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        $downMovement = $inventoryService->adjustStock(
+            edition: $edition,
+            targetQuantity: 7,
+            actor: $admin,
+            reason: 'Kiểm kê thực tế hao hụt 3 cuốn',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
         $this->assertSame(7, $edition->fresh()->stock_quantity);
-
-        $downMovement = InventoryMovement::query()->latest('id')->first();
         $this->assertNotNull($downMovement);
         $this->assertSame(InventoryMovementType::ManualAdjustment, $downMovement->movement_type);
         $this->assertSame(-3, $downMovement->quantity_delta);
@@ -324,39 +338,31 @@ class AdminInventoryManagementTest extends TestCase
         $this->assertSame(7, $downMovement->stock_after);
 
         // 3. Điều chỉnh tăng (7 -> 12, delta = +5)
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $edition), [
-                'target_quantity' => 12,
-                'reason' => 'Tìm thấy 5 cuốn trong thùng dự phòng',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        $upMovement = $inventoryService->adjustStock(
+            edition: $edition,
+            targetQuantity: 12,
+            actor: $admin,
+            reason: 'Tìm thấy 5 cuốn trong thùng dự phòng',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
         $this->assertSame(12, $edition->fresh()->stock_quantity);
-        $upMovement = InventoryMovement::query()->latest('id')->first();
+        $this->assertNotNull($upMovement);
         $this->assertSame(5, $upMovement->quantity_delta);
         $this->assertSame(7, $upMovement->stock_before);
         $this->assertSame(12, $upMovement->stock_after);
         $this->assertSame(2, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
 
         // 4. Từ chối số âm và số vượt ngưỡng tối đa
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $edition), [
-                'target_quantity' => -1,
-                'reason' => 'Giá trị âm không hợp lệ',
-            ])
-            ->assertSessionHasErrors('target_quantity');
-
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $edition), [
-                'target_quantity' => OrderInventoryService::MAX_STOCK_QUANTITY + 1,
-                'reason' => 'Vượt quá giới hạn tối đa',
-            ])
-            ->assertSessionHasErrors('target_quantity');
+        foreach ([-1, OrderInventoryService::MAX_STOCK_QUANTITY + 1] as $invalidTarget) {
+            try {
+                $inventoryService->adjustStock($edition, $invalidTarget, $admin, 'Giá trị không hợp lệ', null, null, $this->centralWarehouseId());
+                $this->fail('Phải ném DomainInvariantException với target_quantity không hợp lệ.');
+            } catch (DomainInvariantException $exception) {
+                $this->assertSame(422, $exception->statusCode);
+            }
+        }
 
         $this->assertSame(12, $edition->fresh()->stock_quantity);
         $this->assertSame(2, InventoryMovement::query()->count());
@@ -368,20 +374,24 @@ class AdminInventoryManagementTest extends TestCase
         $printedA = $this->createCatalogProduct('Sách In A', 100000, 2);
         $printedB = $this->createCatalogProduct('Sách In B', 110000, 3);
         $ebook = $this->createCatalogProduct('Sách Điện Tử C', 60000, 0, BookFormat::Ebook, editionLabel: 'eBook EPUB');
+        $inventoryService = app(OrderInventoryService::class);
 
         // 1. Lô chứa 1 sách in hợp lệ + 1 eBook -> phải rollback toàn bộ (Sách In A vẫn là 2, 0 movement, 0 audit)
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.bulk-receive'), [
-                'items' => [
+        try {
+            $inventoryService->bulkReceiveStock(
+                items: [
                     ['book_edition_id' => $printedA['edition']->id, 'quantity' => 10],
                     ['book_edition_id' => $ebook['edition']->id, 'quantity' => 5],
                 ],
-                'reason' => 'Nhập kho hàng loạt có lẫn eBook',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('error');
+                actor: $admin,
+                reason: 'Nhập kho hàng loạt có lẫn eBook',
+                idempotencyKey: (string) Str::uuid(),
+                branchId: $this->centralWarehouseId(),
+            );
+            $this->fail('Phải ném DomainInvariantException khi lô nhập chứa eBook.');
+        } catch (DomainInvariantException $exception) {
+            $this->assertSame(422, $exception->statusCode);
+        }
 
         $this->assertSame(2, $printedA['edition']->fresh()->stock_quantity);
         $this->assertSame(0, $ebook['edition']->fresh()->stock_quantity);
@@ -389,20 +399,19 @@ class AdminInventoryManagementTest extends TestCase
         $this->assertSame(0, AuditLog::query()->where('action', AuditAction::InventoryAdjusted->value)->count());
 
         // 2. Lô hợp lệ gồm cả 2 sách in -> cập nhật đồng thời và ghi đủ 2 movement + 2 audit
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.bulk-receive'), [
-                'items' => [
-                    ['book_edition_id' => $printedA['edition']->id, 'quantity' => 8],
-                    ['book_edition_id' => $printedB['edition']->id, 'quantity' => 12],
-                ],
-                'reason' => 'Nhập kho lô hàng đầu tuần',
-                'notes' => 'Lô NH-2026-01',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        $movements = $inventoryService->bulkReceiveStock(
+            items: [
+                ['book_edition_id' => $printedA['edition']->id, 'quantity' => 8],
+                ['book_edition_id' => $printedB['edition']->id, 'quantity' => 12],
+            ],
+            actor: $admin,
+            reason: 'Nhập kho lô hàng đầu tuần',
+            notes: 'Lô NH-2026-01',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
+        $this->assertCount(2, $movements);
         $this->assertSame(10, $printedA['edition']->fresh()->stock_quantity);
         $this->assertSame(15, $printedB['edition']->fresh()->stock_quantity);
         $this->assertSame(2, InventoryMovement::query()->count());
@@ -414,63 +423,25 @@ class AdminInventoryManagementTest extends TestCase
         $admin = $this->createSuperAdmin();
         $ebook = $this->createCatalogProduct('Ebook Kỹ Thuật', 75000, 0, BookFormat::Ebook, editionLabel: 'PDF/EPUB');
         $printed = $this->createCatalogProduct('Sách In Kiểm Định', 120000, 5);
+        $inventoryService = app(OrderInventoryService::class);
 
         // Từ chối nhập / xuất / điều chỉnh trên eBook
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.receive', $ebook['edition']), [
-                'quantity' => 5,
-                'reason' => 'Thử nhập kho eBook',
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('error');
-
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.issue', $ebook['edition']), [
-                'quantity' => 1,
-                'reason' => 'Thử xuất kho eBook',
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('error');
-
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.adjust', $ebook['edition']), [
-                'target_quantity' => 10,
-                'reason' => 'Thử điều chỉnh eBook',
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('error');
+        foreach ([
+            fn () => $inventoryService->receiveStock($ebook['edition'], 5, $admin, 'Thử nhập kho eBook', null, null, $this->centralWarehouseId()),
+            fn () => $inventoryService->issueStock($ebook['edition'], 1, $admin, 'Thử xuất kho eBook', null, null, $this->centralWarehouseId()),
+            fn () => $inventoryService->adjustStock($ebook['edition'], 10, $admin, 'Thử điều chỉnh eBook', null, null, $this->centralWarehouseId()),
+            fn () => $inventoryService->receiveStock($printed['edition'], 0, $admin, 'Số lượng bằng 0', null, null, $this->centralWarehouseId()),
+            fn () => $inventoryService->issueStock($printed['edition'], -2, $admin, 'Số lượng xuất âm', null, null, $this->centralWarehouseId()),
+        ] as $operation) {
+            try {
+                $operation();
+                $this->fail('Phải ném DomainInvariantException cho thao tác không hợp lệ.');
+            } catch (DomainInvariantException $exception) {
+                $this->assertSame(422, $exception->statusCode);
+            }
+        }
 
         $this->assertSame(0, $ebook['edition']->fresh()->stock_quantity);
-        $this->assertSame(0, InventoryMovement::query()->count());
-
-        // Từ chối số lượng <= 0 hoặc vượt quá 100.000 trên FormRequest
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.receive', $printed['edition']), [
-                'quantity' => 0,
-                'reason' => 'Số lượng bằng 0',
-            ])
-            ->assertSessionHasErrors('quantity');
-
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.receive', $printed['edition']), [
-                'quantity' => 100001,
-                'reason' => 'Số lượng vượt ngưỡng FormRequest',
-            ])
-            ->assertSessionHasErrors('quantity');
-
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.issue', $printed['edition']), [
-                'quantity' => -2,
-                'reason' => 'Số lượng xuất âm',
-            ])
-            ->assertSessionHasErrors('quantity');
-
         $this->assertSame(5, $printed['edition']->fresh()->stock_quantity);
         $this->assertSame(0, InventoryMovement::query()->count());
     }
@@ -513,20 +484,20 @@ class AdminInventoryManagementTest extends TestCase
         $admin = $this->createSuperAdmin();
         $printed = $this->createCatalogProduct('Sách Chống Gửi Trùng', 150000, 10);
         $edition = $printed['edition'];
+        $inventoryService = app(OrderInventoryService::class);
 
         $receiveKey = 'idem-receive-'.Str::uuid();
 
         // Gửi 2 lần cùng idempotency_key cho nhập kho
         for ($i = 0; $i < 2; $i++) {
-            $this->actingAs($admin)
-                ->from(route('admin.inventory.index'))
-                ->post(route('admin.inventory.receive', $edition), [
-                    'quantity' => 6,
-                    'reason' => 'Nhập kho có khóa chống trùng',
-                    'idempotency_key' => $receiveKey,
-                ])
-                ->assertRedirect(route('admin.inventory.index'))
-                ->assertSessionHas('success');
+            $inventoryService->receiveStock(
+                edition: $edition,
+                quantity: 6,
+                actor: $admin,
+                reason: 'Nhập kho có khóa chống trùng',
+                idempotencyKey: $receiveKey,
+                branchId: $this->centralWarehouseId(),
+            );
         }
 
         $this->assertSame(16, $edition->fresh()->stock_quantity);
@@ -536,15 +507,13 @@ class AdminInventoryManagementTest extends TestCase
         // Gửi 2 lần cùng idempotency_key cho nhập kho hàng loạt
         $bulkKey = 'idem-bulk-'.Str::uuid();
         for ($i = 0; $i < 2; $i++) {
-            $this->actingAs($admin)
-                ->from(route('admin.inventory.index'))
-                ->post(route('admin.inventory.bulk-receive'), [
-                    'items' => [['book_edition_id' => $edition->id, 'quantity' => 4]],
-                    'reason' => 'Nhập kho hàng loạt có khóa chống trùng',
-                    'idempotency_key' => $bulkKey,
-                ])
-                ->assertRedirect(route('admin.inventory.index'))
-                ->assertSessionHas('success');
+            $inventoryService->bulkReceiveStock(
+                items: [['book_edition_id' => $edition->id, 'quantity' => 4]],
+                actor: $admin,
+                reason: 'Nhập kho hàng loạt có khóa chống trùng',
+                idempotencyKey: $bulkKey,
+                branchId: $this->centralWarehouseId(),
+            );
         }
 
         $this->assertSame(20, $edition->fresh()->stock_quantity);
@@ -573,16 +542,15 @@ class AdminInventoryManagementTest extends TestCase
 
         $this->assertSame(0, app(ShoppingCartService::class)->getValidatedCart()['total_quantity']);
 
-        // 2. Quản trị viên nhập kho 1 cuốn
-        $this->actingAs($admin)
-            ->from(route('admin.inventory.index'))
-            ->post(route('admin.inventory.receive', $edition), [
-                'quantity' => 1,
-                'reason' => 'Nhập bổ sung 1 cuốn phục vụ kiểm thử đặt hàng',
-                'idempotency_key' => (string) Str::uuid(),
-            ])
-            ->assertRedirect(route('admin.inventory.index'))
-            ->assertSessionHas('success');
+        // 2. Quản trị viên nhập kho 1 cuốn qua tầng dịch vụ
+        app(OrderInventoryService::class)->receiveStock(
+            edition: $edition,
+            quantity: 1,
+            actor: $admin,
+            reason: 'Nhập bổ sung 1 cuốn phục vụ kiểm thử đặt hàng',
+            idempotencyKey: (string) Str::uuid(),
+            branchId: $this->centralWarehouseId(),
+        );
 
         $this->assertSame(1, $edition->fresh()->stock_quantity);
 

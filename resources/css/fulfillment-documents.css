@@ -1,0 +1,652 @@
+/**
+ * Giao diện Quản trị Vận đơn giao hàng & Hóa đơn thương mại nội bộ Book_Store ("Liquid White")
+ *
+ * Bao gồm:
+ * - Hệ thống lưới KPI đáp ứng liên tục (320px -> 1920px+ & phóng đại 200%).
+ * - Thanh tab trạng thái có thể cuộn ngang, vùng bảng giới hạn chiều cao cố định tiêu đề.
+ * - Dòng thời gian thực tế cho chi tiết vận đơn và bảng thao tác theo trạng thái.
+ * - Bản in hóa đơn thương mại nội bộ chuẩn khổ giấy A4 (`@media print`).
+ */
+
+/* ==================== 1. KPI GRID & STATUS TABS ==================== */
+.bs-fd-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
+    gap: clamp(0.75rem, 1.4vw, 1rem);
+    min-width: 0;
+}
+
+.bs-fd-status-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding: 0.125rem 0 0.375rem;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+}
+
+.bs-fd-status-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.5rem 0.875rem;
+    border-radius: 9999px;
+    border: 1px solid #E5E5EA;
+    background-color: #FFFFFF;
+    color: #1D1D1F;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-decoration: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.bs-fd-status-tab:hover {
+    background-color: #F5F5F7;
+    border-color: #D1D1D6;
+}
+
+.bs-fd-status-tab.is-active {
+    background-color: #1E4D3B;
+    border-color: #1E4D3B;
+    color: #FFFFFF;
+}
+
+.bs-fd-status-tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    height: 1.375rem;
+    padding: 0 0.4rem;
+    border-radius: 9999px;
+    background-color: #F5F5F7;
+    color: #1D1D1F;
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-status-tab.is-active .bs-fd-status-tab-count {
+    background-color: rgba(255, 255, 255, 0.2);
+    color: #FFFFFF;
+}
+
+/* ==================== 2. FILTER BAR & FORM CONTROLS ==================== */
+.bs-fd-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+    gap: 0.75rem;
+    align-items: end;
+    min-width: 0;
+}
+
+.bs-fd-filter-search {
+    grid-column: span 2;
+    min-width: 0;
+}
+
+@media (max-width: 767px) {
+    .bs-fd-filter-search {
+        grid-column: span 1;
+    }
+}
+
+.bs-fd-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.bs-fd-label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: #6E6E73;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-input,
+.bs-fd-select,
+.bs-fd-textarea {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid #E5E5EA;
+    background-color: #FFFFFF;
+    color: #1D1D1F;
+    font-size: 1rem;
+    line-height: 1.4;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.bs-fd-textarea {
+    min-height: 5.5rem;
+    resize: vertical;
+}
+
+.bs-fd-input:focus,
+.bs-fd-select:focus,
+.bs-fd-textarea:focus {
+    outline: none;
+    border-color: #1E4D3B;
+    box-shadow: 0 0 0 3px rgba(30, 77, 59, 0.14);
+}
+
+.bs-fd-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.bs-fd-tabular {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 3. LEGAL / INVARIANT NOTICE BANNERS ==================== */
+.bs-fd-notice {
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid #E5E5EA;
+    background-color: #F5F5F7;
+    color: #1D1D1F;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-notice-warning {
+    border-color: #FEDF89;
+    background-color: #FFFAEB;
+    color: #7A2E0E;
+}
+
+.bs-fd-notice-danger {
+    border-color: #FECDCA;
+    background-color: #FEF3F2;
+    color: #912018;
+}
+
+.bs-fd-notice-info {
+    border-color: #C7DCD3;
+    background-color: #EEF5F2;
+    color: #173C2E;
+}
+
+/* ==================== 4. SHIPMENT DETAIL LAYOUT & TIMELINE ==================== */
+.bs-fd-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: clamp(1rem, 1.8vw, 1.5rem);
+    align-items: start;
+}
+
+@media (max-width: 1023px) {
+    .bs-fd-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.bs-fd-stack {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(1rem, 1.6vw, 1.25rem);
+    min-width: 0;
+}
+
+.bs-fd-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 0.875rem;
+    min-width: 0;
+}
+
+.bs-fd-meta-tile {
+    padding: 0.875rem 1rem;
+    border-radius: 0.875rem;
+    border: 1px solid #E5E5EA;
+    background-color: #F5F5F7;
+    min-width: 0;
+}
+
+.bs-fd-meta-tile-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #6E6E73;
+    margin-bottom: 0.25rem;
+}
+
+.bs-fd-meta-tile-value {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: #1D1D1F;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-meta-tile-sub {
+    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    color: #6E6E73;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+}
+
+.bs-fd-timeline-item {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+}
+
+.bs-fd-timeline-dot {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 9999px;
+    margin-top: 0.3rem;
+    background-color: #8E8E93;
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 0 0 2px #E5E5EA;
+}
+
+.bs-fd-timeline-dot.is-info {
+    background-color: #1E4D3B;
+    box-shadow: 0 0 0 2px #C7DCD3;
+}
+
+.bs-fd-timeline-dot.is-success {
+    background-color: #157F3B;
+    box-shadow: 0 0 0 2px #BBF7D0;
+}
+
+.bs-fd-timeline-dot.is-warning {
+    background-color: #B54708;
+    box-shadow: 0 0 0 2px #FEDF89;
+}
+
+.bs-fd-timeline-dot.is-danger {
+    background-color: #D92D20;
+    box-shadow: 0 0 0 2px #FECDCA;
+}
+
+.bs-fd-timeline-body {
+    min-width: 0;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid #F2F2F7;
+}
+
+.bs-fd-timeline-item:last-child .bs-fd-timeline-body {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.bs-fd-timeline-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+}
+
+.bs-fd-timeline-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: #1D1D1F;
+}
+
+.bs-fd-timeline-time {
+    font-size: 0.8125rem;
+    color: #6E6E73;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-timeline-detail {
+    margin-top: 0.25rem;
+    font-size: 0.875rem;
+    color: #48484A;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-timeline-actor {
+    margin-top: 0.2rem;
+    font-size: 0.8125rem;
+    color: #6E6E73;
+}
+
+.bs-fd-cod-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.bs-fd-cod-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #F2F2F7;
+    font-size: 0.875rem;
+}
+
+.bs-fd-cod-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.bs-fd-return-counter {
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.75rem;
+    background-color: #F5F5F7;
+    border: 1px solid #E5E5EA;
+    font-size: 0.8125rem;
+    color: #1D1D1F;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-return-counter.is-invalid {
+    border-color: #FECDCA;
+    background-color: #FEF3F2;
+    color: #912018;
+}
+
+/* ==================== 5. INVOICE A4 DOCUMENT SHEET ==================== */
+.bs-fd-invoice-sheet {
+    background-color: #FFFFFF;
+    border: 1px solid #E5E5EA;
+    border-radius: 1rem;
+    padding: clamp(1.25rem, 3vw, 2.25rem);
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    color: #1D1D1F;
+    min-width: 0;
+}
+
+.bs-fd-invoice-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem 1.5rem;
+    padding-bottom: 1.25rem;
+    border-bottom: 2px solid #1E4D3B;
+}
+
+.bs-fd-invoice-brand {
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #1E4D3B;
+}
+
+.bs-fd-invoice-title {
+    margin: 0.25rem 0 0;
+    font-size: clamp(1.25rem, 2.4vw, 1.625rem);
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: #1D1D1F;
+    line-height: 1.25;
+}
+
+.bs-fd-invoice-subtitle {
+    margin: 0.35rem 0 0;
+    font-size: 0.8125rem;
+    color: #6E6E73;
+}
+
+.bs-fd-invoice-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.875rem;
+    color: #1D1D1F;
+    min-width: 0;
+}
+
+@media (min-width: 640px) {
+    .bs-fd-invoice-meta {
+        text-align: right;
+    }
+}
+
+.bs-fd-invoice-parties {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1rem;
+}
+
+.bs-fd-invoice-party-box {
+    padding: 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid #E5E5EA;
+    background-color: #F5F5F7;
+    min-width: 0;
+}
+
+.bs-fd-invoice-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    min-width: 0;
+}
+
+.bs-fd-invoice-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+
+.bs-fd-invoice-table thead th {
+    padding: 0.65rem 0.75rem;
+    border-bottom: 1.5px solid #1D1D1F;
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #6E6E73;
+    white-space: nowrap;
+}
+
+.bs-fd-invoice-table tbody td {
+    padding: 0.75rem;
+    border-bottom: 1px solid #E5E5EA;
+    vertical-align: top;
+    color: #1D1D1F;
+    overflow-wrap: break-word;
+}
+
+.bs-fd-invoice-table .is-num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-invoice-summary-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid #E5E5EA;
+    align-items: start;
+}
+
+.bs-fd-invoice-totals {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.9375rem;
+    margin-left: auto;
+    width: 100%;
+    max-width: 22rem;
+}
+
+.bs-fd-invoice-total-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    color: #48484A;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-invoice-total-grand {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-top: 0.65rem;
+    margin-top: 0.25rem;
+    border-top: 2px solid #1D1D1F;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    color: #1D1D1F;
+    font-variant-numeric: tabular-nums;
+}
+
+.bs-fd-invoice-footer {
+    padding-top: 1rem;
+    border-top: 1px solid #E5E5EA;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    font-size: 0.8125rem;
+    color: #6E6E73;
+}
+
+/* ==================== 6. PRINT STYLESHEET (A4 PORTRAIT) ==================== */
+@media print {
+    @page {
+        size: A4 portrait;
+        margin: 12mm;
+    }
+
+    html,
+    body {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        font-size: 11pt !important;
+        line-height: 1.45 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .bs-ad-sidebar,
+    .bs-ad-topbar,
+    .bs-ad-breadcrumb,
+    .bs-ad-mobile-backdrop,
+    .bs-no-print,
+    .bs-skip-link,
+    [data-notification-center],
+    .bs-notif-stack,
+    .bs-ui-modal-backdrop,
+    #admin-state-confirm-modal,
+    .bs-ad-main-wrap > footer,
+    button,
+    form[data-confirm-state] {
+        display: none !important;
+    }
+
+    .bs-ad-app,
+    .bs-ad-main-wrap,
+    #main-content,
+    .bs-ad-dashboard-canvas {
+        display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #FFFFFF !important;
+    }
+
+    .bs-fd-invoice-sheet {
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        gap: 12pt !important;
+        color: #000000 !important;
+    }
+
+    .bs-fd-invoice-header {
+        border-bottom: 1.5pt solid #000000 !important;
+        padding-bottom: 10pt !important;
+    }
+
+    .bs-fd-invoice-brand,
+    .bs-fd-invoice-title,
+    .bs-fd-invoice-meta,
+    .bs-fd-invoice-table tbody td,
+    .bs-fd-invoice-total-grand {
+        color: #000000 !important;
+    }
+
+    .bs-fd-invoice-subtitle,
+    .bs-fd-invoice-footer,
+    .bs-fd-invoice-table thead th,
+    .bs-fd-invoice-total-line {
+        color: #333333 !important;
+    }
+
+    .bs-fd-invoice-party-box {
+        background: #FFFFFF !important;
+        border: 0.75pt solid #CCCCCC !important;
+        padding: 8pt !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .bs-fd-invoice-table-wrap {
+        overflow: visible !important;
+    }
+
+    .bs-fd-invoice-table thead {
+        display: table-header-group;
+    }
+
+    .bs-fd-invoice-table tr,
+    .bs-fd-invoice-summary-row,
+    .bs-fd-invoice-totals,
+    .bs-fd-invoice-footer,
+    .bs-fd-notice {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .bs-fd-invoice-table thead th {
+        border-bottom: 1pt solid #000000 !important;
+        padding: 5pt 6pt !important;
+    }
+
+    .bs-fd-invoice-table tbody td {
+        border-bottom: 0.5pt solid #D4D4D8 !important;
+        padding: 6pt !important;
+    }
+
+    .bs-fd-invoice-total-grand {
+        border-top: 1.25pt solid #000000 !important;
+    }
+
+    a {
+        color: #000000 !important;
+        text-decoration: none !important;
+    }
+}

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\BranchAssignmentStatus;
 use App\Enums\BranchStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Http\Controllers\Controller;
@@ -13,15 +14,19 @@ use App\Http\Requests\Admin\UpdateBranchRequest;
 use App\Http\Requests\Admin\UpdateBranchStatusRequest;
 use App\Models\Branch;
 use App\Models\BranchRoleAssignment;
+use App\Models\StockTransfer;
 use App\Services\Audit\AuditLogQueryService;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Branches\BranchAdministrationService;
+use App\Services\Inventory\OrderInventoryService;
+use App\Services\Inventory\WarehouseInventoryService;
 use App\Services\Staff\StaffAdministrationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Controller HTTP quản trị danh sách, tạo mới, cập nhật và trạng thái chi nhánh bán lẻ.
@@ -41,6 +46,8 @@ class BranchController extends Controller
         private readonly AuditLogQueryService $auditQuery,
         private readonly AuthorizationService $authorization,
         private readonly StaffAdministrationService $staffAdmin,
+        private readonly WarehouseInventoryService $warehouseInventory,
+        private readonly OrderInventoryService $orderInventory,
     ) {}
 
     public function index(ListBranchesRequest $request): View
@@ -129,6 +136,129 @@ class BranchController extends Controller
             ->get()
             ->groupBy('user_id');
 
+        $activeTab = trim((string) $request->query('tab', 'overview'));
+        if (! in_array($activeTab, ['overview', 'inventory', 'replenishment', 'staff', 'audit'], true)) {
+            $activeTab = 'overview';
+        }
+
+        $invSearch = trim((string) $request->query('inv_search', ''));
+        $invStatus = trim((string) $request->query('inv_status', 'all'));
+        if (! in_array($invStatus, ['all', 'out_of_stock', 'low_stock', 'in_stock'], true)) {
+            $invStatus = 'all';
+        }
+        $invSort = trim((string) $request->query('inv_sort', 'stock_asc'));
+        if (! in_array($invSort, ['stock_asc', 'stock_desc', 'updated_desc', 'title_asc'], true)) {
+            $invSort = 'stock_asc';
+        }
+
+        $branchInventorySummary = $this->warehouseInventory->getBranchInventorySummary((int) $branch->id);
+        $branchInventoryEditions = Schema::hasTable('book_editions')
+            ? $this->orderInventory->paginatePhysicalEditions(
+                filters: [
+                    'branch_id' => (int) $branch->id,
+                    'search' => $invSearch,
+                    'stock_status' => $invStatus,
+                    'sort' => $invSort,
+                ],
+                perPage: 10,
+                pageName: 'inv_page',
+            )
+            : new \Illuminate\Pagination\LengthAwarePaginator([], 0, 10, 1, [
+                'path' => $request->url(),
+                'pageName' => 'inv_page',
+            ]);
+
+        $branchIncomingByEdition = $this->warehouseInventory->getCommittedIncomingUnitsByEdition(
+            (int) $branch->id,
+            $branchInventoryEditions->getCollection()->pluck('id')->map(static fn ($id): int => (int) $id)->all(),
+        );
+
+        $branchTransfers = collect();
+        if (Schema::hasTable('stock_transfers')) {
+            $branchTransfers = StockTransfer::query()
+                ->with(['sourceBranch:id,code,name', 'destinationBranch:id,code,name'])
+                ->withCount('items')
+                ->where(static function ($q) use ($branch): void {
+                    $q->where('destination_branch_id', $branch->id)
+                        ->orWhere('source_branch_id', $branch->id);
+                })
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit(15)
+                ->get();
+        }
+
+        $centralWarehouseId = $this->warehouseInventory->findActiveCentralWarehouseId();
+        $isAssignedCentralWarehouse = $centralWarehouseId !== null
+            && $actor->branchAssignments()
+                ->where('branch_id', $centralWarehouseId)
+                ->where('status', BranchAssignmentStatus::Active->value)
+                ->exists();
+        $canCreateTransfer = $branch->isActive()
+            && $centralWarehouseId !== null
+            && (
+                $this->authorization->isEffectiveSuperAdmin($actor)
+                || in_array((int) $branch->id, $this->authorization->managedRetailBranchIds($actor), true)
+                || $isAssignedCentralWarehouse
+            );
+
+        $replenishmentThreshold = (int) ($branchInventorySummary['low_stock_threshold'] ?? 5);
+        $replenishmentTarget = 20;
+        $replenishmentCandidates = collect();
+
+        if ($branch->isActive() && Schema::hasTable('inventory_lots')) {
+            $needsReplenishPaginator = $this->orderInventory->paginatePhysicalEditions(
+                filters: [
+                    'branch_id' => (int) $branch->id,
+                    'search' => '',
+                    'stock_status' => 'all',
+                    'sort' => 'stock_asc',
+                ],
+                perPage: 15,
+                pageName: 'replenish_preview_page',
+            );
+
+            $candidateRows = $needsReplenishPaginator->getCollection()
+                ->filter(static fn ($row): bool => (int) ($row->branch_available_qty ?? 0) <= $replenishmentThreshold)
+                ->take(7)
+                ->values();
+            $candidateIds = $candidateRows->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+
+            $candidateIncoming = $candidateIds !== []
+                ? $this->warehouseInventory->getCommittedIncomingUnitsByEdition((int) $branch->id, $candidateIds)
+                : [];
+
+            $centralAvailableMap = [];
+            if ($centralWarehouseId !== null && $candidateIds !== []) {
+                $centralAvailableMap = \App\Models\InventoryLot::query()
+                    ->where('branch_id', $centralWarehouseId)
+                    ->whereIn('book_edition_id', $candidateIds)
+                    ->where('remaining_quantity', '>', 0)
+                    ->selectRaw('book_edition_id, COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty')
+                    ->groupBy('book_edition_id')
+                    ->pluck('available_qty', 'book_edition_id')
+                    ->map(static fn ($qty): int => (int) $qty)
+                    ->all();
+            }
+
+            $replenishmentCandidates = $candidateRows->map(static function ($row) use ($candidateIncoming, $centralAvailableMap, $replenishmentTarget): array {
+                $editionId = (int) $row->id;
+                $branchAvail = (int) ($row->branch_available_qty ?? 0);
+                $incoming = (int) ($candidateIncoming[$editionId] ?? 0);
+                $centralAvail = (int) ($centralAvailableMap[$editionId] ?? 0);
+                $needed = max(0, $replenishmentTarget - $branchAvail - $incoming);
+                $suggested = $centralAvail > 0 ? min($needed, $centralAvail) : $needed;
+
+                return [
+                    'edition' => $row,
+                    'branch_available' => $branchAvail,
+                    'central_available' => $centralAvail,
+                    'incoming_qty' => $incoming,
+                    'suggested_qty' => $suggested,
+                ];
+            });
+        }
+
         return view('admin.branches.show', [
             'branch' => $branch,
             'statusOptions' => BranchStatus::cases(),
@@ -140,6 +270,19 @@ class BranchController extends Controller
             'nextAuditCursor' => $auditPage['next_cursor'],
             'hasMoreAudits' => $auditPage['has_more'],
             'canViewGlobalAuditLogs' => $this->authorization->isEffectiveSuperAdmin($actor),
+            'activeTab' => $activeTab,
+            'branchInventorySummary' => $branchInventorySummary,
+            'branchInventoryEditions' => $branchInventoryEditions,
+            'branchIncomingByEdition' => $branchIncomingByEdition,
+            'branchTransfers' => $branchTransfers,
+            'centralWarehouseId' => $centralWarehouseId,
+            'canCreateTransfer' => $canCreateTransfer,
+            'replenishmentCandidates' => $replenishmentCandidates,
+            'invFilters' => [
+                'inv_search' => $invSearch,
+                'inv_status' => $invStatus,
+                'inv_sort' => $invSort,
+            ],
         ]);
     }
 

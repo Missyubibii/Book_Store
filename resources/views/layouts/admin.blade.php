@@ -54,7 +54,16 @@
         default => 'Nhân sự Book_Store',
     };
 
+    $canAccessSupplierPortal = $currentUser !== null
+        && \Illuminate\Support\Facades\Schema::hasTable('supplier_users')
+        && \Illuminate\Support\Facades\Schema::hasTable('suppliers')
+        && \Illuminate\Support\Facades\Gate::forUser($currentUser)->allows('accessPortal', \App\Models\Supplier::class);
+
     $userInitial = $currentUser !== null ? mb_strtoupper(mb_substr($currentUser->name ?? 'A', 0, 1)) : 'A';
+    $sidebarUserScope = $currentUser !== null ? (string) $currentUser->id : 'guest';
+    $initialUnreadNotifications = ($currentUser !== null && \Illuminate\Support\Facades\Schema::hasTable('notifications'))
+        ? $currentUser->unreadNotifications()->count()
+        : 0;
 @endphp
 <!DOCTYPE html>
 <html lang="vi">
@@ -111,14 +120,18 @@
                 <span class="bs-ad-brand-title">Book_Store</span>
             </a>
 
-            {{-- Danh mục menu cuộn --}}
-            <nav class="bs-ad-sidebar-nav">
+            {{-- Danh mục menu cuộn (lưu và khôi phục vị trí cuộn theo tài khoản) --}}
+            <nav
+                class="bs-ad-sidebar-nav"
+                data-sidebar-scroll-container
+                data-sidebar-user-id="{{ $sidebarUserScope }}"
+            >
                 {{-- NHÓM: BẢNG ĐIỀU KHIỂN --}}
-                <div class="bs-ad-sidebar-section-title">
-                    BẢNG ĐIỀU KHIỂN
-                </div>
-
                 @if ($canAccessDashboard)
+                    <div class="bs-ad-sidebar-section-title">
+                        BẢNG ĐIỀU KHIỂN
+                    </div>
+
                     <a
                         href="{{ route('admin.dashboard') }}"
                         class="bs-ad-sidebar-link {{ request()->routeIs('admin.dashboard') ? 'is-active' : '' }}"
@@ -508,6 +521,23 @@
                     @endif
                 @endif
             </nav>
+            <script data-bs-sidebar-scroll-restore>
+                (function () {
+                    try {
+                        var nav = document.querySelector('[data-sidebar-scroll-container]');
+                        if (!nav) return;
+                        var uid = nav.getAttribute('data-sidebar-user-id') || 'guest';
+                        var raw = window.sessionStorage.getItem('bs_admin_sidebar_scroll:' + uid);
+                        if (raw !== null) {
+                            var saved = parseInt(raw, 10);
+                            if (!isNaN(saved) && saved >= 0) {
+                                var maxScroll = Math.max(0, nav.scrollHeight - nav.clientHeight);
+                                nav.scrollTop = Math.min(saved, maxScroll);
+                            }
+                        }
+                    } catch (e) {}
+                })();
+            </script>
         </aside>
 
         {{-- ==================== 2. MAIN CONTENT WRAPPER ==================== --}}
@@ -536,34 +566,104 @@
                 </div>
 
                 <div class="bs-ad-topbar-right">
-                    {{-- Thanh tìm kiếm (tạm khóa do chưa có module tìm kiếm toàn cục) --}}
-                    <div class="bs-ad-search-box-top bs-ad-header-control-disabled" role="search" title="Tính năng tìm kiếm toàn cục đang được phát triển">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    {{-- Nút kích hoạt Tìm kiếm toàn cục quản trị (Ctrl+K / Cmd+K) --}}
+                    <button
+                        type="button"
+                        class="bs-gs-trigger"
+                        data-global-search-trigger
+                        aria-haspopup="dialog"
+                        aria-controls="admin-global-search-modal"
+                        aria-label="Mở tìm kiếm toàn cục quản trị (Ctrl+K)"
+                        title="Tìm kiếm toàn cục (Ctrl+K)"
+                    >
+                        <svg class="bs-gs-trigger-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <circle cx="11" cy="11" r="8"/>
                             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                         </svg>
-                        <input
-                            type="search"
-                            placeholder="Tìm kiếm toàn cục (Sắp ra mắt)"
-                            aria-label="Tìm kiếm toàn cục (Tính năng đang được phát triển)"
-                            title="Tính năng tìm kiếm toàn cục đang được phát triển"
-                            disabled
-                        />
-                    </div>
-
-                    {{-- Nút thông báo hệ thống (tạm khóa do chưa có module thông báo thời gian thực) --}}
-                    <button
-                        type="button"
-                        class="bs-ad-topbar-btn bs-ad-header-control-disabled"
-                        title="Trung tâm thông báo sự kiện đang được phát triển"
-                        aria-label="Trung tâm thông báo sự kiện (Tính năng đang được phát triển)"
-                        disabled
-                    >
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-                            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-                        </svg>
+                        <span class="bs-gs-trigger-text">Tìm kiếm toàn cục...</span>
+                        <kbd class="bs-gs-trigger-kbd" aria-hidden="true">Ctrl K</kbd>
                     </button>
+
+                    {{-- Trung tâm Thông báo cá nhân bền vững (Dropdown Header + Polling nhẹ 30s) --}}
+                    <div
+                        class="bs-nt-bell-wrap"
+                        data-admin-notifications
+                        data-summary-url="{{ route('admin.notifications.summary') }}"
+                        data-read-all-url="{{ route('admin.notifications.read-all') }}"
+                    >
+                        <button
+                            type="button"
+                            class="bs-ad-topbar-btn bs-nt-bell-btn"
+                            data-notif-trigger
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            aria-controls="admin-notifications-dropdown"
+                            aria-label="{{ $initialUnreadNotifications > 0 ? 'Thông báo (' . $initialUnreadNotifications . ' chưa đọc)' : 'Thông báo' }}"
+                            title="Thông báo vận hành"
+                        >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                            </svg>
+                            <span
+                                class="bs-nt-bell-badge"
+                                data-notif-badge
+                                @if ($initialUnreadNotifications === 0) hidden @endif
+                            >{{ $initialUnreadNotifications > 99 ? '99+' : $initialUnreadNotifications }}</span>
+                        </button>
+
+                        <div
+                            id="admin-notifications-dropdown"
+                            class="bs-nt-dropdown"
+                            data-notif-dropdown
+                            role="region"
+                            aria-label="Danh sách thông báo vận hành"
+                            hidden
+                        >
+                            <div class="bs-nt-dropdown-header">
+                                <div class="bs-nt-dropdown-title-row">
+                                    <h2 class="bs-nt-dropdown-title">Thông báo</h2>
+                                </div>
+                                <button
+                                    type="button"
+                                    class="bs-nt-mark-all-btn"
+                                    data-notif-mark-all
+                                    @if ($initialUnreadNotifications === 0) disabled @endif
+                                >
+                                    Đánh dấu tất cả đã đọc
+                                </button>
+                            </div>
+
+                            <div class="bs-nt-dropdown-filters" role="tablist" aria-label="Lọc thông báo">
+                                <button
+                                    type="button"
+                                    class="bs-nt-filter-tab is-active"
+                                    data-notif-filter="all"
+                                    role="tab"
+                                    aria-selected="true"
+                                >
+                                    Tất cả
+                                </button>
+                                <button
+                                    type="button"
+                                    class="bs-nt-filter-tab"
+                                    data-notif-filter="unread"
+                                    role="tab"
+                                    aria-selected="false"
+                                >
+                                    Chưa đọc
+                                </button>
+                            </div>
+
+                            <div class="bs-nt-dropdown-list" data-notif-list role="menu"></div>
+
+                            <div class="bs-nt-dropdown-footer">
+                                <a href="{{ route('admin.notifications.index') }}" class="bs-nt-all-link">
+                                    Xem tất cả thông báo
+                                </a>
+                            </div>
+                        </div>
+                    </div>
 
                     {{-- Thông tin Quản trị viên & Menu Dropdown --}}
                     <div class="relative">
@@ -598,13 +698,23 @@
                                 <div class="bs-ad-dropdown-email">{{ $currentUser?->email }}</div>
                             </div>
 
-                            <a href="{{ route('home') }}" class="bs-ad-dropdown-item" role="menuitem">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-                                    <polyline points="9 22 9 12 15 12 15 22"/>
-                                </svg>
-                                <span>Về hiệu sách công khai</span>
-                            </a>
+                            <div class="bs-ws-switcher bs-ws-switcher-compact" role="group" aria-label="Chuyển không gian làm việc">
+                                <p class="bs-ws-heading">Không gian làm việc</p>
+                                <a href="{{ route('home') }}" class="bs-ws-item" role="menuitem">
+                                    <span class="bs-ws-label">Trang chủ Book_Store</span>
+                                </a>
+                                <a href="{{ $brandHomeUrl }}" class="bs-ws-item is-active" role="menuitem" aria-current="true">
+                                    <span class="bs-ws-label">Trang quản trị</span>
+                                    <span class="bs-ws-active-pill">Đang mở</span>
+                                </a>
+                                @if ($canAccessSupplierPortal)
+                                    <a href="{{ route('supplier.portal.index') }}" class="bs-ws-item" role="menuitem">
+                                        <span class="bs-ws-label">Cổng nhà cung cấp</span>
+                                    </a>
+                                @endif
+                            </div>
+
+                            <div class="my-1 border-t border-neutral-100" role="separator"></div>
 
                             <a href="{{ route('account.security') }}" class="bs-ad-dropdown-item" role="menuitem">
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -668,5 +778,52 @@
             </x-admin.button>
         </x-slot:footer>
     </x-admin.modal>
+    {{-- Modal Tìm kiếm toàn cục quản trị (có kiểm soát phân quyền theo vai trò và chi nhánh) --}}
+    <div
+        id="admin-global-search-modal"
+        class="bs-gs-modal"
+        data-global-search-modal
+        data-suggest-url="{{ route('admin.search.suggest') }}"
+        data-results-url="{{ route('admin.search.index') }}"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tìm kiếm toàn cục quản trị"
+        hidden
+    >
+        <div class="bs-gs-backdrop" data-global-search-backdrop aria-hidden="true"></div>
+        <div class="bs-gs-panel" data-global-search-panel>
+            <div class="bs-gs-header">
+                <svg class="bs-gs-header-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <label for="admin-global-search-input" class="bs-gs-sr-only">Tìm kiếm toàn cục quản trị</label>
+                <input
+                    id="admin-global-search-input"
+                    type="search"
+                    class="bs-gs-input"
+                    data-global-search-input
+                    placeholder="Tìm mã đơn hàng, SKU, ISBN, sách, vận đơn, hóa đơn, nhân sự..."
+                    autocomplete="off"
+                >
+                <button type="button" class="bs-gs-close-btn" data-global-search-close aria-label="Đóng hộp thoại tìm kiếm">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="bs-gs-sr-only" data-global-search-status aria-live="polite"></div>
+            <div class="bs-gs-body" data-global-search-body></div>
+            <div class="bs-gs-footer">
+                <div class="bs-gs-hints" aria-hidden="true">
+                    <span class="bs-gs-hint-item"><kbd class="bs-gs-kbd">↑</kbd><kbd class="bs-gs-kbd">↓</kbd> Di chuyển</span>
+                    <span class="bs-gs-hint-item"><kbd class="bs-gs-kbd">Enter</kbd> Mở</span>
+                    <span class="bs-gs-hint-item"><kbd class="bs-gs-kbd">Esc</kbd> Đóng</span>
+                </div>
+                <a href="{{ route('admin.search.index') }}" class="bs-gs-all-link" data-global-search-all-link>Xem tất cả kết quả</a>
+            </div>
+        </div>
+    </div>
 </body>
 </html>

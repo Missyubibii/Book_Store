@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Auth;
 use App\Enums\StaffAccessStatus;
 use App\Http\Controllers\Controller;
 use App\Services\Auth\GoogleOAuthService;
+use App\Services\Authorization\AuthorizationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -60,8 +61,11 @@ class GoogleAuthController extends Controller
     /**
      * Tiếp nhận phản hồi ủy quyền từ Google, kiểm chứng định danh và đăng nhập người dùng.
      */
-    public function callback(Request $request, GoogleOAuthService $service): RedirectResponse
-    {
+    public function callback(
+        Request $request,
+        GoogleOAuthService $service,
+        AuthorizationService $authorization,
+    ): RedirectResponse {
         if (! (bool) config('services.google.enabled', false)) {
             return redirect()
                 ->route('login')
@@ -98,7 +102,7 @@ class GoogleAuthController extends Controller
                 }
 
                 return redirect()
-                    ->intended('/')
+                    ->intended($authorization->resolveDefaultWorkspaceRoute($user))
                     ->with('success', 'Đã liên kết tài khoản Google doanh nghiệp thành công.');
             }
 
@@ -117,7 +121,7 @@ class GoogleAuthController extends Controller
                 : 'Đăng nhập thành công bằng tài khoản Google.';
 
             return redirect()
-                ->intended('/')
+                ->intended($authorization->resolveDefaultWorkspaceRoute($user))
                 ->with('success', $successMessage);
         } catch (ValidationException $exception) {
             $firstMessage = collect($exception->errors())->flatten()->first();

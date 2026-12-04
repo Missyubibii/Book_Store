@@ -1,11 +1,10 @@
 {{--
     Màn hình Quản lý kho hàng & Lô FIFO (`/quan-tri/kho-hang`)
     - Entry point: GET /quan-tri/kho-hang (`admin.inventory.index`)
-    - Thao tác nhanh: Nhập kho (`admin.inventory.receive`), Xuất kho (`admin.inventory.issue`),
-      Điều chỉnh kiểm kê (`admin.inventory.adjust`), Nhập kho hàng loạt (`admin.inventory.bulk-receive`),
-      Phân bổ tồn đầu kỳ (`admin.inventory.reconcile-opening`).
+    - Điều hướng nghiệp vụ chuẩn: Đặt mua hàng (`admin.procurement.create`), Tiếp nhận hàng (`#inbound-receiving-section`),
+      Điều chuyển kho (`admin.transfers.create`), Chứng từ kho có phê duyệt (`admin.inventory-documents.*`).
     - Sổ cái đầy đủ: GET /quan-tri/kho-hang/lich-su (`admin.inventory.movements`).
-    - Tương tác modal và phân trang từng phần (`[data-wh-table-section]`): `resources/js/admin.js`.
+    - Tương tác menu thao tác, hộp thoại chi tiết lô FIFO và phân trang từng phần: `resources/js/admin.js`, `resources/js/inventory-documents.js`.
 --}}
 @extends('layouts.admin')
 
@@ -17,13 +16,15 @@
     $lowStockThreshold = (int) ($metrics['low_stock_threshold'] ?? \App\Services\Inventory\OrderInventoryService::LOW_STOCK_THRESHOLD);
     $selectedBranchId = $selectedBranchId ?? null;
     $branchEditionStockMap = $branchEditionStockMap ?? [];
-    $lotFilters = $lotFilters ?? ['lot_search' => '', 'lot_origin' => '', 'lot_status' => 'all'];
+    $lotFilters = $lotFilters ?? ['lot_search' => '', 'lot_origin' => '', 'lot_status' => 'all', 'lot_sort' => 'fifo_asc'];
     $lotOrigins = $lotOrigins ?? \App\Enums\InventoryLotOrigin::cases();
     $reservedUnits = (int) ($reservedUnits ?? 0);
     $canManageUnallocated = (bool) ($canManageUnallocated ?? false);
+    $currentSort = (string) ($filters['sort'] ?? 'updated_desc');
+    $currentLotSort = (string) ($lotFilters['lot_sort'] ?? 'fifo_asc');
 
-    $hasActiveFilters = $filters['search'] !== '' || $filters['stock_status'] !== 'all' || $selectedBranchId !== null;
-    $hasLotFilters = $lotFilters['lot_search'] !== '' || $lotFilters['lot_origin'] !== '' || $lotFilters['lot_status'] !== 'all';
+    $hasActiveFilters = $filters['search'] !== '' || $filters['stock_status'] !== 'all' || $selectedBranchId !== null || $currentSort !== 'updated_desc';
+    $hasLotFilters = $lotFilters['lot_search'] !== '' || $lotFilters['lot_origin'] !== '' || $lotFilters['lot_status'] !== 'all' || $currentLotSort !== 'fifo_asc';
 
     $stockStatusOptions = [
         'all' => 'Tất cả trạng thái',
@@ -32,12 +33,24 @@
         'out_of_stock' => 'Hết hàng',
     ];
 
+    $stockSortOptions = [
+        'updated_desc' => 'Mới cập nhật gần nhất',
+        'stock_desc' => 'Tồn kho giảm dần',
+        'stock_asc' => 'Tồn kho tăng dần',
+        'title_asc' => 'Tên sách A → Z',
+    ];
+
     $lotStatusOptions = [
         'all' => 'Tất cả trạng thái lô',
         'available' => 'Còn khả dụng',
         'reserved' => 'Đang giữ chỗ',
         'active' => 'Còn tồn kho',
         'depleted' => 'Đã xuất hết',
+    ];
+
+    $lotSortOptions = [
+        'fifo_asc' => 'Thứ tự xuất FIFO (cũ nhất trước)',
+        'newest' => 'Mới nhập gần nhất',
     ];
 
     $selectedBranch = is_int($selectedBranchId)
@@ -49,14 +62,16 @@
         $branchStockSummary ?? [],
     )) + (int) ($unallocatedUnits ?? 0);
 
-    $buildLocationUrl = static function (int|string|null $targetBranchId) use ($filters, $lotFilters): string {
+    $buildLocationUrl = static function (int|string|null $targetBranchId) use ($filters, $lotFilters, $currentSort, $currentLotSort): string {
         $params = array_filter([
             'branch_id' => $targetBranchId,
             'search' => $filters['search'] !== '' ? $filters['search'] : null,
             'stock_status' => $filters['stock_status'] !== 'all' ? $filters['stock_status'] : null,
+            'sort' => $currentSort !== 'updated_desc' ? $currentSort : null,
             'lot_search' => $lotFilters['lot_search'] !== '' ? $lotFilters['lot_search'] : null,
             'lot_origin' => $lotFilters['lot_origin'] !== '' ? $lotFilters['lot_origin'] : null,
             'lot_status' => $lotFilters['lot_status'] !== 'all' ? $lotFilters['lot_status'] : null,
+            'lot_sort' => $currentLotSort !== 'fifo_asc' ? $currentLotSort : null,
         ], static fn ($value): bool => $value !== null && $value !== '');
 
         return route('admin.inventory.index', $params);
@@ -66,6 +81,7 @@
         'lot_search' => $lotFilters['lot_search'] !== '' ? $lotFilters['lot_search'] : null,
         'lot_origin' => $lotFilters['lot_origin'] !== '' ? $lotFilters['lot_origin'] : null,
         'lot_status' => $lotFilters['lot_status'] !== 'all' ? $lotFilters['lot_status'] : null,
+        'lot_sort' => $currentLotSort !== 'fifo_asc' ? $currentLotSort : null,
         'lot_page' => isset($fifoLots) && $fifoLots->currentPage() > 1 ? $fifoLots->currentPage() : null,
     ], static fn ($value): bool => $value !== null && $value !== ''));
 
@@ -73,6 +89,7 @@
         'branch_id' => $selectedBranchId,
         'search' => $filters['search'] !== '' ? $filters['search'] : null,
         'stock_status' => $filters['stock_status'] !== 'all' ? $filters['stock_status'] : null,
+        'sort' => $currentSort !== 'updated_desc' ? $currentSort : null,
         'stock_page' => $editions->currentPage() > 1 ? $editions->currentPage() : null,
     ], static fn ($value): bool => $value !== null && $value !== ''));
 @endphp
@@ -92,65 +109,88 @@
         </x-slot:breadcrumb>
 
         <x-slot:actions>
-            <x-admin.button
-                type="button"
-                variant="primary"
-                size="sm"
-                data-inv-open-quick-receive
-                :disabled="$physicalEditionOptions->isEmpty()"
-            >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 5v14"/>
-                    <path d="M5 12h14"/>
-                </svg>
-                <span>Nhập kho</span>
-            </x-admin.button>
-
-            <x-admin.button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-inv-open-bulk
-                :disabled="$physicalEditionOptions->isEmpty()"
-            >
-                <span>Nhập kho hàng loạt</span>
-            </x-admin.button>
-
-            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.index'))
-                <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.index')">
-                    <span>Điều chuyển nội bộ</span>
+            @if (\Illuminate\Support\Facades\Route::has('admin.procurement.create') && auth()->user()?->can('manage', \App\Models\Supplier::class))
+                <x-admin.button variant="primary" size="sm" :href="route('admin.procurement.create')">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 5v14"/>
+                        <path d="M5 12h14"/>
+                    </svg>
+                    <span>Đặt mua hàng</span>
                 </x-admin.button>
             @endif
 
-            <x-admin.button variant="secondary" size="sm" :href="route('admin.inventory.movements')">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/>
-                    <polyline points="12 6 12 12 16 14"/>
-                </svg>
-                <span>Lịch sử biến động kho</span>
+            <x-admin.button variant="secondary" size="sm" href="#inbound-receiving-section">
+                <span>Tiếp nhận hàng</span>
             </x-admin.button>
+
+            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.create'))
+                <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.create')">
+                    <span>Điều chuyển kho</span>
+                </x-admin.button>
+            @endif
+
+            <div class="bs-inv-dropdown" data-inv-dropdown>
+                <x-admin.button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-inv-dropdown-trigger
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                >
+                    <span>Nghiệp vụ khác ▾</span>
+                </x-admin.button>
+
+                <div class="bs-inv-dropdown-menu" role="menu" data-inv-dropdown-menu hidden>
+                    @if (\Illuminate\Support\Facades\Route::has('admin.inventory-documents.create'))
+                        <a
+                            class="bs-inv-dropdown-item"
+                            role="menuitem"
+                            href="{{ route('admin.inventory-documents.create', ['type' => 'exceptional_receipt']) }}"
+                        >
+                            Lập phiếu nhập kho đặc biệt
+                        </a>
+                        <a
+                            class="bs-inv-dropdown-item"
+                            role="menuitem"
+                            href="{{ route('admin.inventory-documents.create', ['type' => 'exceptional_issue']) }}"
+                        >
+                            Lập phiếu xuất kho khác
+                        </a>
+                        <a
+                            class="bs-inv-dropdown-item"
+                            role="menuitem"
+                            href="{{ route('admin.inventory-documents.create', ['type' => 'inventory_count']) }}"
+                        >
+                            Lập phiếu kiểm kê
+                        </a>
+                        <div class="bs-inv-dropdown-divider" role="separator"></div>
+                    @endif
+                    @if (\Illuminate\Support\Facades\Route::has('admin.inventory-documents.index'))
+                        <a
+                            class="bs-inv-dropdown-item"
+                            role="menuitem"
+                            href="{{ route('admin.inventory-documents.index') }}"
+                        >
+                            Xem chứng từ kho
+                        </a>
+                    @endif
+                    <a
+                        class="bs-inv-dropdown-item"
+                        role="menuitem"
+                        href="{{ route('admin.inventory.movements') }}"
+                    >
+                        Lịch sử biến động kho
+                    </a>
+                </div>
+            </div>
         </x-slot:actions>
     </x-admin.page-header>
 
-    {{-- ==================== PHẦN B. KPI COMPACT ==================== --}}
+    {{-- ==================== PHẦN B. 4 THẺ KPI TỔNG QUAN ==================== --}}
     <div class="bs-ad-kpi-grid">
         <x-admin.kpi-card
-            label="Phiên bản sách in"
-            :value="number_format((int) ($metrics['total_physical_editions'] ?? 0), 0, ',', '.')"
-            subtext="Phiên bản vật lý theo dõi tồn kho"
-            variant="blue"
-        >
-            <x-slot:icon>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-                    <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
-                    <line x1="12" y1="22.08" x2="12" y2="12"/>
-                </svg>
-            </x-slot:icon>
-        </x-admin.kpi-card>
-
-        <x-admin.kpi-card
-            label="Cuốn khả dụng"
+            label="Tổng tồn khả dụng"
             :value="number_format((int) ($metrics['total_available_units'] ?? 0), 0, ',', '.')"
             subtext="Tổng tồn kho sách in sẵn sàng bán"
             variant="green"
@@ -159,36 +199,6 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
                     <polyline points="22 4 12 14.01 9 11.01"/>
-                </svg>
-            </x-slot:icon>
-        </x-admin.kpi-card>
-
-        <x-admin.kpi-card
-            label="Hết hàng"
-            :value="number_format((int) ($metrics['out_of_stock_count'] ?? 0), 0, ',', '.')"
-            subtext="Tồn kho bằng 0, cần nhập bổ sung"
-            variant="purple"
-        >
-            <x-slot:icon>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="15" y1="9" x2="9" y2="15"/>
-                    <line x1="9" y1="9" x2="15" y2="15"/>
-                </svg>
-            </x-slot:icon>
-        </x-admin.kpi-card>
-
-        <x-admin.kpi-card
-            :label="'Sắp hết hàng (<= '.$lowStockThreshold.' cuốn)'"
-            :value="number_format((int) ($metrics['low_stock_count'] ?? 0), 0, ',', '.')"
-            :subtext="'Còn từ 1 đến '.$lowStockThreshold.' cuốn trong kho'"
-            variant="amber"
-        >
-            <x-slot:icon>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                    <line x1="12" y1="9" x2="12" y2="13"/>
-                    <line x1="12" y1="17" x2="12.01" y2="17"/>
                 </svg>
             </x-slot:icon>
         </x-admin.kpi-card>
@@ -208,9 +218,9 @@
         </x-admin.kpi-card>
 
         <x-admin.kpi-card
-            label="Hàng đang vận chuyển"
+            label="Đang điều chuyển"
             :value="number_format((int) ($inTransitUnits ?? 0), 0, ',', '.')"
-            subtext="Đang luân chuyển nội bộ"
+            subtext="Hàng đang luân chuyển nội bộ"
             variant="amber"
         >
             <x-slot:icon>
@@ -222,7 +232,64 @@
                 </svg>
             </x-slot:icon>
         </x-admin.kpi-card>
+
+        <x-admin.kpi-card
+            label="Chứng từ chờ xử lý"
+            :value="number_format((int) ($pendingDocumentsCount ?? 0), 0, ',', '.')"
+            subtext="Phiếu chờ phê duyệt hoặc chờ ghi sổ"
+            variant="purple"
+        >
+            <x-slot:icon>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="16" y1="13" x2="8" y2="13"/>
+                    <line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+            </x-slot:icon>
+        </x-admin.kpi-card>
     </div>
+
+    {{-- ==================== PHẦN B2. HÀNG HÓA CHỜ TIẾP NHẬN ==================== --}}
+    <x-admin.content-card title="Hàng hóa chờ tiếp nhận" heading-id="inbound-receiving-heading" id="inbound-receiving-section">
+        <div class="bs-ad-card-body">
+            <div class="bs-inv-inbound-grid">
+                <div class="bs-inv-inbound-item">
+                    <div class="bs-inv-inbound-meta">
+                        <span class="bs-inv-inbound-title">Nhà cung cấp</span>
+                        <span class="bs-inv-inbound-count">{{ number_format((int) ($pendingInboundPoCount ?? 0), 0, ',', '.') }} phiếu</span>
+                        <span class="bs-inv-inbound-sub">Đơn đặt mua đã xác nhận, chờ tiếp nhận vào Kho trung tâm</span>
+                    </div>
+                    @if (\Illuminate\Support\Facades\Route::has('admin.procurement.index'))
+                        <x-admin.button
+                            variant="secondary"
+                            size="sm"
+                            :href="route('admin.procurement.index', ['status' => 'supplier_confirmed'])"
+                        >
+                            Xem đơn nhập
+                        </x-admin.button>
+                    @endif
+                </div>
+
+                <div class="bs-inv-inbound-item">
+                    <div class="bs-inv-inbound-meta">
+                        <span class="bs-inv-inbound-title">Điều chuyển nội bộ</span>
+                        <span class="bs-inv-inbound-count">{{ number_format((int) ($pendingInboundTransferCount ?? 0), 0, ',', '.') }} phiếu</span>
+                        <span class="bs-inv-inbound-sub">Phiếu điều chuyển đang vận chuyển, chờ kho đích xác nhận nhận hàng</span>
+                    </div>
+                    @if (\Illuminate\Support\Facades\Route::has('admin.transfers.index'))
+                        <x-admin.button
+                            variant="secondary"
+                            size="sm"
+                            :href="route('admin.transfers.index', ['status' => 'in_transit'])"
+                        >
+                            Xem phiếu
+                        </x-admin.button>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </x-admin.content-card>
 
     {{-- ==================== PHẦN C. PHÂN BỔ ĐỊA ĐIỂM ==================== --}}
     @if (! empty($branchStockSummary) || ($inTransitUnits ?? 0) > 0 || ($unallocatedUnits ?? 0) > 0)
@@ -342,6 +409,9 @@
             @if ($lotFilters['lot_status'] !== 'all')
                 <input type="hidden" name="lot_status" value="{{ $lotFilters['lot_status'] }}">
             @endif
+            @if ($currentLotSort !== 'fifo_asc')
+                <input type="hidden" name="lot_sort" value="{{ $currentLotSort }}">
+            @endif
             @if (isset($fifoLots) && $fifoLots->currentPage() > 1)
                 <input type="hidden" name="lot_page" value="{{ $fifoLots->currentPage() }}">
             @endif
@@ -374,6 +444,14 @@
                         Tồn đầu kỳ chưa phân bổ
                     </option>
                 @endif
+            </x-admin.filter-select>
+
+            <x-admin.filter-select id="inventory-sort-filter" name="sort" label="Sắp xếp">
+                @foreach ($stockSortOptions as $value => $label)
+                    <option value="{{ $value }}" @selected($currentSort === $value)>
+                        {{ $label }}
+                    </option>
+                @endforeach
             </x-admin.filter-select>
 
             <x-admin.button type="submit" variant="primary" size="sm">Lọc</x-admin.button>
@@ -424,17 +502,18 @@
                                     : null;
                                 $stockQty = (int) ($edition->stock_quantity ?? 0);
                                 $branchQty = is_int($selectedBranchId)
-                                    ? (int) ($branchEditionStockMap[$edition->id] ?? 0)
+                                    ? (int) ($edition->scoped_available_qty ?? ($branchEditionStockMap[$edition->id] ?? 0))
                                     : null;
+                                $displayQty = $branchQty !== null ? $branchQty : $stockQty;
                                 $stockBadgeVariant = match (true) {
-                                    $stockQty <= 0 => 'danger',
-                                    $stockQty <= $lowStockThreshold => 'warning',
+                                    $displayQty <= 0 => 'danger',
+                                    $displayQty <= $lowStockThreshold => 'warning',
                                     default => 'success',
                                 };
                                 $stockBadgeLabel = match (true) {
-                                    $stockQty <= 0 => 'Hết hàng (0)',
-                                    $stockQty <= $lowStockThreshold => 'Sắp hết ('.number_format($stockQty, 0, ',', '.').')',
-                                    default => 'Còn hàng ('.number_format($stockQty, 0, ',', '.').')',
+                                    $displayQty <= 0 => 'Hết hàng (0)',
+                                    $displayQty <= $lowStockThreshold => 'Sắp hết ('.number_format($displayQty, 0, ',', '.').')',
+                                    default => 'Còn hàng ('.number_format($displayQty, 0, ',', '.').')',
                                 };
                             @endphp
                             <tr>
@@ -480,69 +559,92 @@
                                 </td>
                                 <td>
                                     <div class="flex flex-col items-start gap-1">
-                                        <x-admin.status-badge :variant="$stockBadgeVariant" :dot="$stockQty > 0">
+                                        <x-admin.status-badge :variant="$stockBadgeVariant" :dot="$displayQty > 0">
                                             {{ $stockBadgeLabel }}
                                         </x-admin.status-badge>
                                         @if ($branchQty !== null && $selectedBranch)
                                             <span class="bs-ad-muted-meta">
                                                 Tại {{ $selectedBranch->code }}:
                                                 <strong class="text-[#1C1C1E]">{{ number_format($branchQty, 0, ',', '.') }}</strong> cuốn
+                                                · Toàn hệ thống: {{ number_format($stockQty, 0, ',', '.') }}
                                             </span>
                                         @endif
                                     </div>
                                 </td>
                                 <td class="bs-ad-td-action">
-                                    <div class="bs-ad-inline-actions">
-                                        <x-admin.button
-                                            type="button"
-                                            variant="primary"
-                                            size="sm"
-                                            data-inv-action="receive"
-                                            data-action-url="{{ route('admin.inventory.receive', $edition) }}"
-                                            data-edition-title="{{ $bookTitle }}"
-                                            data-edition-label="{{ $edition->edition_label }}"
-                                            data-edition-sku="{{ $edition->sku }}"
-                                            data-current-stock="{{ $stockQty }}"
-                                        >
-                                            Nhập kho
-                                        </x-admin.button>
-
+                                    @php
+                                        $rowBranchParam = is_int($selectedBranchId) ? $selectedBranchId : null;
+                                    @endphp
+                                    <div class="bs-inv-dropdown" data-inv-dropdown>
                                         <x-admin.button
                                             type="button"
                                             variant="secondary"
                                             size="sm"
-                                            :disabled="$stockQty <= 0"
-                                            data-inv-action="issue"
-                                            data-action-url="{{ route('admin.inventory.issue', $edition) }}"
-                                            data-edition-title="{{ $bookTitle }}"
-                                            data-edition-label="{{ $edition->edition_label }}"
-                                            data-edition-sku="{{ $edition->sku }}"
-                                            data-current-stock="{{ $stockQty }}"
+                                            data-inv-dropdown-trigger
+                                            aria-haspopup="menu"
+                                            aria-expanded="false"
                                         >
-                                            Xuất kho
+                                            <span>Thao tác ▾</span>
                                         </x-admin.button>
 
-                                        <x-admin.button
-                                            type="button"
-                                            variant="secondary"
-                                            size="sm"
-                                            data-inv-action="adjust"
-                                            data-action-url="{{ route('admin.inventory.adjust', $edition) }}"
-                                            data-edition-title="{{ $bookTitle }}"
-                                            data-edition-label="{{ $edition->edition_label }}"
-                                            data-edition-sku="{{ $edition->sku }}"
-                                            data-current-stock="{{ $stockQty }}"
-                                        >
-                                            Điều chỉnh
-                                        </x-admin.button>
-
-                                        <x-admin.button
-                                            variant="ghost"
-                                            size="sm"
-                                            :href="route('admin.inventory.movements', ['edition_id' => $edition->id])"
-                                        >
-                                            Lịch sử
-                                        </x-admin.button>
+                                        <div class="bs-inv-dropdown-menu" role="menu" data-inv-dropdown-menu hidden>
+                                            @if (\Illuminate\Support\Facades\Route::has('admin.procurement.create') && auth()->user()?->can('manage', \App\Models\Supplier::class))
+                                                <a
+                                                    class="bs-inv-dropdown-item"
+                                                    role="menuitem"
+                                                    href="{{ route('admin.procurement.create', ['edition_id' => $edition->id]) }}"
+                                                >
+                                                    Đặt mua từ NCC
+                                                </a>
+                                            @endif
+                                            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.create'))
+                                                <a
+                                                    class="bs-inv-dropdown-item"
+                                                    role="menuitem"
+                                                    href="{{ route('admin.transfers.create', array_filter(['source_branch_id' => $rowBranchParam, 'edition_id' => $edition->id])) }}"
+                                                >
+                                                    Điều chuyển sách
+                                                </a>
+                                            @endif
+                                            @if (\Illuminate\Support\Facades\Route::has('admin.inventory-documents.create'))
+                                                <a
+                                                    class="bs-inv-dropdown-item"
+                                                    role="menuitem"
+                                                    href="{{ route('admin.inventory-documents.create', array_filter(['type' => 'exceptional_receipt', 'branch_id' => $rowBranchParam, 'edition_id' => $edition->id])) }}"
+                                                >
+                                                    Lập phiếu nhập kho đặc biệt
+                                                </a>
+                                                <a
+                                                    class="bs-inv-dropdown-item"
+                                                    role="menuitem"
+                                                    href="{{ route('admin.inventory-documents.create', array_filter(['type' => 'exceptional_issue', 'branch_id' => $rowBranchParam, 'edition_id' => $edition->id])) }}"
+                                                >
+                                                    Lập phiếu xuất kho khác
+                                                </a>
+                                                <a
+                                                    class="bs-inv-dropdown-item"
+                                                    role="menuitem"
+                                                    href="{{ route('admin.inventory-documents.create', array_filter(['type' => 'inventory_count', 'branch_id' => $rowBranchParam, 'edition_id' => $edition->id])) }}"
+                                                >
+                                                    Kiểm kê sách
+                                                </a>
+                                            @endif
+                                            <div class="bs-inv-dropdown-divider" role="separator"></div>
+                                            <a
+                                                class="bs-inv-dropdown-item"
+                                                role="menuitem"
+                                                href="{{ route('admin.inventory.index', array_filter(['branch_id' => $selectedBranchId, 'lot_search' => $edition->sku])) }}#inventory-fifo-lots-heading"
+                                            >
+                                                Xem lô FIFO
+                                            </a>
+                                            <a
+                                                class="bs-inv-dropdown-item"
+                                                role="menuitem"
+                                                href="{{ route('admin.inventory.movements', ['edition_id' => $edition->id]) }}"
+                                            >
+                                                Lịch sử biến động
+                                            </a>
+                                        </div>
                                     </div>
                                 </td>
                             </tr>
@@ -577,6 +679,9 @@
             @if ($filters['stock_status'] !== 'all')
                 <input type="hidden" name="stock_status" value="{{ $filters['stock_status'] }}">
             @endif
+            @if ($currentSort !== 'updated_desc')
+                <input type="hidden" name="sort" value="{{ $currentSort }}">
+            @endif
             @if ($editions->currentPage() > 1)
                 <input type="hidden" name="stock_page" value="{{ $editions->currentPage() }}">
             @endif
@@ -601,6 +706,14 @@
             <x-admin.filter-select id="inventory-lot-status-filter" name="lot_status" label="Trạng thái lô">
                 @foreach ($lotStatusOptions as $value => $label)
                     <option value="{{ $value }}" @selected($lotFilters['lot_status'] === $value)>
+                        {{ $label }}
+                    </option>
+                @endforeach
+            </x-admin.filter-select>
+
+            <x-admin.filter-select id="inventory-lot-sort-filter" name="lot_sort" label="Sắp xếp lô">
+                @foreach ($lotSortOptions as $value => $label)
+                    <option value="{{ $value }}" @selected($currentLotSort === $value)>
                         {{ $label }}
                     </option>
                 @endforeach
@@ -934,504 +1047,7 @@
     </x-admin.content-card>
 </div>
 
-{{-- ==================== NATIVE DIALOG MODALS ==================== --}}
-
-{{-- Modal 1: Nhập kho thủ công cho phiên bản đã chọn --}}
-<dialog
-    id="inventory-receive-dialog"
-    aria-labelledby="inv-receive-title"
-    class="m-auto w-[min(94vw,520px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
->
-    <form method="POST" action="" data-inv-form="receive" class="flex flex-col">
-        @csrf
-        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
-
-        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
-            <div class="min-w-0">
-                <h2 id="inv-receive-title" class="text-base font-semibold text-[#1C1C1E]">Nhập kho sách in</h2>
-                <p class="mt-0.5 text-sm text-[#6E6E73] break-words" data-inv-meta></p>
-            </div>
-            <button
-                type="button"
-                data-inv-close
-                aria-label="Đóng hộp thoại nhập kho"
-                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
-            >
-                ✕
-            </button>
-        </div>
-
-        <div class="flex flex-col gap-4 px-5 py-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm">
-                <span>Tồn kho hiện tại: <strong data-inv-current>0</strong> cuốn</span>
-                <span class="font-semibold text-[#248A3D]" data-inv-preview>Sau nhập: 0 cuốn</span>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-receive-qty" class="text-sm font-medium text-[#1C1C1E]">
-                    Số lượng nhập thêm <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-receive-qty"
-                    type="number"
-                    name="quantity"
-                    min="1"
-                    max="100000"
-                    step="1"
-                    value="10"
-                    required
-                    data-inv-qty
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-receive-reason" class="text-sm font-medium text-[#1C1C1E]">
-                    Lý do nhập kho <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-receive-reason"
-                    type="text"
-                    name="reason"
-                    maxlength="255"
-                    required
-                    placeholder="Ví dụ: Nhập lô hàng mới từ nhà xuất bản..."
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-receive-notes" class="text-sm font-medium text-[#1C1C1E]">
-                    Ghi chú bổ sung (tùy chọn)
-                </label>
-                <textarea
-                    id="inv-receive-notes"
-                    name="notes"
-                    rows="2"
-                    maxlength="500"
-                    placeholder="Mã phiếu nhập, số hóa đơn hoặc ghi chú kiểm nhận..."
-                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                ></textarea>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
-            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
-            <x-admin.button type="submit" variant="primary" size="sm">Xác nhận nhập kho</x-admin.button>
-        </div>
-    </form>
-</dialog>
-
-{{-- Modal 2: Xuất kho thủ công --}}
-<dialog
-    id="inventory-issue-dialog"
-    aria-labelledby="inv-issue-title"
-    class="m-auto w-[min(94vw,520px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
->
-    <form method="POST" action="" data-inv-form="issue" class="flex flex-col">
-        @csrf
-        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
-
-        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
-            <div class="min-w-0">
-                <h2 id="inv-issue-title" class="text-base font-semibold text-[#1C1C1E]">Xuất kho sách in</h2>
-                <p class="mt-0.5 text-sm text-[#6E6E73] break-words" data-inv-meta></p>
-            </div>
-            <button
-                type="button"
-                data-inv-close
-                aria-label="Đóng hộp thoại xuất kho"
-                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
-            >
-                ✕
-            </button>
-        </div>
-
-        <div class="flex flex-col gap-4 px-5 py-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm">
-                <span>Tồn kho hiện tại: <strong data-inv-current>0</strong> cuốn</span>
-                <span class="font-semibold text-[#D70015]" data-inv-preview>Sau xuất: 0 cuốn</span>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-issue-qty" class="text-sm font-medium text-[#1C1C1E]">
-                    Số lượng xuất kho <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-issue-qty"
-                    type="number"
-                    name="quantity"
-                    min="1"
-                    max="100000"
-                    step="1"
-                    value="1"
-                    required
-                    data-inv-qty
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-issue-reason" class="text-sm font-medium text-[#1C1C1E]">
-                    Lý do xuất kho <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-issue-reason"
-                    type="text"
-                    name="reason"
-                    maxlength="255"
-                    required
-                    placeholder="Ví dụ: Xuất sách hỏng bìa, xuất trưng bày hoặc xuất hủy..."
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-issue-notes" class="text-sm font-medium text-[#1C1C1E]">
-                    Ghi chú bổ sung (tùy chọn)
-                </label>
-                <textarea
-                    id="inv-issue-notes"
-                    name="notes"
-                    rows="2"
-                    maxlength="500"
-                    placeholder="Biên bản xuất kho hoặc thông tin đối chiếu..."
-                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                ></textarea>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
-            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
-            <x-admin.button type="submit" variant="danger" size="sm">Xác nhận xuất kho</x-admin.button>
-        </div>
-    </form>
-</dialog>
-
-{{-- Modal 3: Điều chỉnh tồn kho kiểm kê --}}
-<dialog
-    id="inventory-adjust-dialog"
-    aria-labelledby="inv-adjust-title"
-    class="m-auto w-[min(94vw,520px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
->
-    <form method="POST" action="" data-inv-form="adjust" class="flex flex-col">
-        @csrf
-        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
-
-        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
-            <div class="min-w-0">
-                <h2 id="inv-adjust-title" class="text-base font-semibold text-[#1C1C1E]">Điều chỉnh tồn kho sau kiểm kê</h2>
-                <p class="mt-0.5 text-sm text-[#6E6E73] break-words" data-inv-meta></p>
-            </div>
-            <button
-                type="button"
-                data-inv-close
-                aria-label="Đóng hộp thoại điều chỉnh tồn kho"
-                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
-            >
-                ✕
-            </button>
-        </div>
-
-        <div class="flex flex-col gap-4 px-5 py-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm">
-                <span>Tồn kho hiện tại: <strong data-inv-current>0</strong> cuốn</span>
-                <span class="font-semibold text-[#007AFF]" data-inv-preview>Chênh lệch: 0</span>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-adjust-target" class="text-sm font-medium text-[#1C1C1E]">
-                    Số lượng tồn kho mục tiêu thực tế <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-adjust-target"
-                    type="number"
-                    name="target_quantity"
-                    min="0"
-                    max="1000000"
-                    step="1"
-                    value="0"
-                    required
-                    data-inv-qty
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-adjust-reason" class="text-sm font-medium text-[#1C1C1E]">
-                    Lý do điều chỉnh <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-adjust-reason"
-                    type="text"
-                    name="reason"
-                    maxlength="255"
-                    required
-                    placeholder="Ví dụ: Kiểm kê định kỳ cuối tháng, cập nhật theo biên bản thực tế..."
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-adjust-notes" class="text-sm font-medium text-[#1C1C1E]">
-                    Ghi chú bổ sung (tùy chọn)
-                </label>
-                <textarea
-                    id="inv-adjust-notes"
-                    name="notes"
-                    rows="2"
-                    maxlength="500"
-                    placeholder="Số biên bản kiểm kê hoặc người đối soát..."
-                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                ></textarea>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
-            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
-            <x-admin.button type="submit" variant="primary" size="sm">Lưu điều chỉnh</x-admin.button>
-        </div>
-    </form>
-</dialog>
-
-{{-- Modal 4: Nhập kho nhanh đơn lẻ từ tiêu đề trang --}}
-<dialog
-    id="inventory-quick-receive-dialog"
-    aria-labelledby="inv-quick-receive-title"
-    class="m-auto w-[min(94vw,540px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
->
-    <form method="POST" action="" data-inv-form="quick-receive" class="flex flex-col">
-        @csrf
-        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
-
-        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
-            <div class="min-w-0">
-                <h2 id="inv-quick-receive-title" class="text-base font-semibold text-[#1C1C1E]">Nhập kho nhanh sách in</h2>
-                <p class="mt-0.5 text-sm text-[#6E6E73]">
-                    Chọn phiên bản sách in để tạo lô nhập kho thủ công.
-                </p>
-            </div>
-            <button
-                type="button"
-                data-inv-close
-                aria-label="Đóng hộp thoại nhập kho nhanh"
-                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
-            >
-                ✕
-            </button>
-        </div>
-
-        <div class="flex flex-col gap-4 px-5 py-4">
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-quick-edition" class="text-sm font-medium text-[#1C1C1E]">
-                    Phiên bản sách in <span class="text-[#D70015]">*</span>
-                </label>
-                <select
-                    id="inv-quick-edition"
-                    required
-                    data-inv-quick-edition
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-                    <option value="" data-receive-url="" data-current-stock="0">-- Chọn phiên bản sách in --</option>
-                    @foreach ($physicalEditionOptions as $opt)
-                        <option
-                            value="{{ $opt->id }}"
-                            data-receive-url="{{ route('admin.inventory.receive', $opt) }}"
-                            data-current-stock="{{ (int) ($opt->stock_quantity ?? 0) }}"
-                        >
-                            {{ $opt->book?->title ?? 'Tác phẩm #'.$opt->book_id }} — {{ $opt->edition_label }} (SKU: {{ $opt->sku }} · Tồn: {{ number_format((int) ($opt->stock_quantity ?? 0), 0, ',', '.') }})
-                        </option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm">
-                <span>Tồn kho hiện tại: <strong data-inv-current>0</strong> cuốn</span>
-                <span class="font-semibold text-[#248A3D]" data-inv-preview>Sau nhập: 0 cuốn</span>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-quick-qty" class="text-sm font-medium text-[#1C1C1E]">
-                    Số lượng nhập thêm <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-quick-qty"
-                    type="number"
-                    name="quantity"
-                    min="1"
-                    max="100000"
-                    step="1"
-                    value="10"
-                    required
-                    data-inv-qty
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-quick-reason" class="text-sm font-medium text-[#1C1C1E]">
-                    Lý do nhập kho <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-quick-reason"
-                    type="text"
-                    name="reason"
-                    maxlength="255"
-                    required
-                    placeholder="Ví dụ: Nhập bổ sung sách bán chạy tại kho trung tâm..."
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-quick-notes" class="text-sm font-medium text-[#1C1C1E]">
-                    Ghi chú bổ sung (tùy chọn)
-                </label>
-                <textarea
-                    id="inv-quick-notes"
-                    name="notes"
-                    rows="2"
-                    maxlength="500"
-                    placeholder="Mã phiếu nhập, số hóa đơn hoặc ghi chú kiểm nhận..."
-                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                ></textarea>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
-            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
-            <x-admin.button type="submit" variant="primary" size="sm">Xác nhận nhập kho</x-admin.button>
-        </div>
-    </form>
-</dialog>
-
-{{-- Modal 5: Nhập kho hàng loạt nhiều phiên bản sách in --}}
-<dialog
-    id="inventory-bulk-receive-dialog"
-    aria-labelledby="inv-bulk-title"
-    class="m-auto w-[min(96vw,720px)] max-w-full rounded-2xl border border-[#E5E5EA] bg-white p-0 text-[#1C1C1E] shadow-2xl backdrop:bg-black/45"
->
-    <form method="POST" action="{{ route('admin.inventory.bulk-receive') }}" data-inv-bulk-form class="flex flex-col">
-        @csrf
-        <input type="hidden" name="idempotency_key" value="" data-inv-idem>
-
-        <div class="flex items-start justify-between gap-3 border-b border-[#E5E5EA] px-5 py-4">
-            <div class="min-w-0">
-                <h2 id="inv-bulk-title" class="text-base font-semibold text-[#1C1C1E]">Nhập kho hàng loạt sách in</h2>
-                <p class="mt-0.5 text-sm text-[#6E6E73]">
-                    Chọn nhiều phiên bản sách in để nhập kho trong cùng một giao dịch nguyên tử.
-                </p>
-            </div>
-            <button
-                type="button"
-                data-inv-close
-                aria-label="Đóng hộp thoại nhập kho hàng loạt"
-                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1C1C1E]"
-            >
-                ✕
-            </button>
-        </div>
-
-        <div class="flex flex-col gap-4 px-5 py-4 max-h-[70vh] overflow-y-auto">
-            <div class="flex flex-col gap-2">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="text-sm font-medium text-[#1C1C1E]">Danh sách phiên bản cần nhập <span class="text-[#D70015]">*</span></span>
-                    <x-admin.button type="button" variant="secondary" size="sm" data-inv-bulk-add>
-                        + Thêm phiên bản
-                    </x-admin.button>
-                </div>
-
-                <div class="flex flex-col gap-2.5" data-inv-bulk-rows></div>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-bulk-reason" class="text-sm font-medium text-[#1C1C1E]">
-                    Lý do chung cho đợt nhập kho <span class="text-[#D70015]">*</span>
-                </label>
-                <input
-                    id="inv-bulk-reason"
-                    type="text"
-                    name="reason"
-                    maxlength="255"
-                    required
-                    placeholder="Ví dụ: Nhập lô sách mới định kỳ từ nhà phân phối..."
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-                <label for="inv-bulk-notes" class="text-sm font-medium text-[#1C1C1E]">
-                    Ghi chú bổ sung (tùy chọn)
-                </label>
-                <textarea
-                    id="inv-bulk-notes"
-                    name="notes"
-                    rows="2"
-                    maxlength="500"
-                    placeholder="Số chứng từ, mã lô hàng hoặc ghi chú nhận hàng..."
-                    class="w-full rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                ></textarea>
-            </div>
-
-            <div class="rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] px-4 py-3 text-sm" data-inv-bulk-summary>
-                Đang chọn <strong>0</strong> phiên bản · Tổng nhập thêm: <strong class="text-[#248A3D]">+0 cuốn</strong>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[#E5E5EA] bg-[#FAFAFC] px-5 py-3.5">
-            <x-admin.button type="button" variant="secondary" size="sm" data-inv-close>Hủy</x-admin.button>
-            <x-admin.button type="submit" variant="primary" size="sm">Xác nhận nhập hàng loạt</x-admin.button>
-        </div>
-    </form>
-
-    <template id="inv-bulk-row-template">
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-2.5" data-inv-bulk-row>
-            <div class="sm:col-span-8 min-w-0">
-                <label class="sr-only">Chọn phiên bản sách in</label>
-                <select
-                    name="items[__INDEX__][book_edition_id]"
-                    required
-                    data-inv-bulk-edition
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-                    <option value="">-- Chọn phiên bản sách in --</option>
-                    @foreach ($physicalEditionOptions as $opt)
-                        <option value="{{ $opt->id }}">
-                            {{ $opt->book?->title ?? 'Tác phẩm #'.$opt->book_id }} — {{ $opt->edition_label }} (SKU: {{ $opt->sku }} · Tồn: {{ number_format((int) ($opt->stock_quantity ?? 0), 0, ',', '.') }})
-                        </option>
-                    @endforeach
-                </select>
-            </div>
-            <div class="sm:col-span-3 min-w-0">
-                <label class="sr-only">Số lượng nhập</label>
-                <input
-                    type="number"
-                    name="items[__INDEX__][quantity]"
-                    min="1"
-                    max="100000"
-                    step="1"
-                    value="10"
-                    required
-                    placeholder="Số lượng"
-                    data-inv-bulk-qty
-                    class="min-h-[44px] w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-base text-[#1C1C1E] focus:border-[#007AFF] focus:outline-none"
-                >
-            </div>
-            <div class="sm:col-span-1 flex justify-end">
-                <button
-                    type="button"
-                    data-inv-bulk-remove
-                    aria-label="Xóa dòng phiên bản này"
-                    class="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#E5E5EA] bg-white text-[#D70015] hover:bg-[#FFF0F0]"
-                >
-                    ✕
-                </button>
-            </div>
-        </div>
-    </template>
-</dialog>
-
-{{-- Modal 6: Chi tiết nguồn gốc & truy xuất lô FIFO --}}
+{{-- ==================== NATIVE DIALOG MODAL (CHI TIẾT LÔ FIFO) ==================== --}}\r\n\r\n{{-- Modal 6: Chi tiết nguồn gốc & truy xuất lô FIFO --}}
 <dialog
     id="inventory-lot-detail-dialog"
     aria-labelledby="inv-lot-detail-title"

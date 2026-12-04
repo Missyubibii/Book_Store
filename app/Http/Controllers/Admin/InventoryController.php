@@ -6,8 +6,10 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\BookFormat;
 use App\Enums\BranchStatus;
+use App\Enums\InventoryDocumentStatus;
 use App\Enums\InventoryLotOrigin;
 use App\Enums\InventoryMovementType;
+use App\Enums\PurchaseOrderStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\BulkInventoryReceiptRequest;
@@ -17,14 +19,17 @@ use App\Http\Requests\Admin\InventoryStockReceiptRequest;
 use App\Http\Requests\Admin\ReconcileOpeningStockRequest;
 use App\Models\BookEdition;
 use App\Models\Branch;
+use App\Models\InventoryDocument;
 use App\Models\InventoryLot;
 use App\Models\InventoryMovement;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Inventory\OrderInventoryService;
 use App\Services\Inventory\WarehouseInventoryService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -79,10 +84,16 @@ class InventoryController extends Controller
             $stockStatus = 'all';
         }
 
+        $sort = trim((string) $request->query('sort', 'updated_desc'));
+        if (! in_array($sort, ['updated_desc', 'stock_asc', 'stock_desc', 'title_asc'], true)) {
+            $sort = 'updated_desc';
+        }
+
         $filters = [
             'search' => trim((string) $request->query('search', '')),
             'stock_status' => $stockStatus,
             'branch_id' => $selectedBranchId,
+            'sort' => $sort,
         ];
 
         $lotOrigin = trim((string) $request->query('lot_origin', ''));
@@ -95,10 +106,16 @@ class InventoryController extends Controller
             $lotStatus = 'all';
         }
 
+        $lotSort = trim((string) $request->query('lot_sort', 'fifo_asc'));
+        if (! in_array($lotSort, ['fifo_asc', 'newest'], true)) {
+            $lotSort = 'fifo_asc';
+        }
+
         $lotFilters = [
             'lot_search' => trim((string) $request->query('lot_search', '')),
             'lot_origin' => $lotOrigin,
             'lot_status' => $lotStatus,
+            'lot_sort' => $lotSort,
             'branch_id' => $selectedBranchId,
         ];
 
@@ -124,6 +141,7 @@ class InventoryController extends Controller
         $inTransitUnits = 0;
         $unallocatedUnits = 0;
         $branchEditionStockMap = [];
+        $editionBranchBalances = [];
 
         if (Schema::hasTable('inventory_lots')) {
             $inTransitUnits = $this->warehouseService->getTotalInTransitUnits();
@@ -142,6 +160,28 @@ class InventoryController extends Controller
                     'branch' => $branch,
                     'available_qty' => (int) ($byBranch[$branch->id] ?? 0),
                 ];
+            }
+
+            $pageEditionIds = $editions->getCollection()->pluck('id')->all();
+            if ($pageEditionIds !== []) {
+                $balanceRows = InventoryLot::query()
+                    ->whereNotNull('branch_id')
+                    ->when($accessibleBranchIds !== null, static fn ($q) => $q->whereIn('branch_id', $accessibleBranchIds))
+                    ->whereIn('book_edition_id', $pageEditionIds)
+                    ->where('remaining_quantity', '>', 0)
+                    ->selectRaw('book_edition_id, branch_id, COALESCE(SUM(remaining_quantity), 0) as physical_qty, COALESCE(SUM(reserved_quantity), 0) as reserved_qty, COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty')
+                    ->groupBy('book_edition_id', 'branch_id')
+                    ->get();
+
+                foreach ($balanceRows as $row) {
+                    $edId = (int) $row->book_edition_id;
+                    $brId = (int) $row->branch_id;
+                    $editionBranchBalances[$edId][$brId] = [
+                        'physical' => (int) $row->physical_qty,
+                        'reserved' => (int) $row->reserved_qty,
+                        'available' => (int) $row->available_qty,
+                    ];
+                }
             }
 
             if (is_int($selectedBranchId)) {
@@ -186,6 +226,32 @@ class InventoryController extends Controller
                 ->paginate(10)
             : $this->inventoryService->paginateMovements([], 10);
 
+        $pendingInboundPoCount = Schema::hasTable('purchase_orders')
+            ? (int) DB::table('purchase_orders')
+                ->whereIn('status', [
+                    PurchaseOrderStatus::SupplierConfirmed->value,
+                    PurchaseOrderStatus::PartiallyReceived->value,
+                ])
+                ->count()
+            : 0;
+
+        $pendingInboundTransferCount = Schema::hasTable('stock_transfers')
+            ? (int) DB::table('stock_transfers')
+                ->whereIn('status', ['approved', 'in_transit'])
+                ->when($accessibleBranchIds !== null, static fn ($q) => $q->whereIn('destination_branch_id', $accessibleBranchIds))
+                ->count()
+            : 0;
+
+        $pendingDocumentsCount = Schema::hasTable('inventory_documents')
+            ? (int) InventoryDocument::query()
+                ->whereIn('status', [
+                    InventoryDocumentStatus::PendingApproval->value,
+                    InventoryDocumentStatus::Approved->value,
+                ])
+                ->when($accessibleBranchIds !== null, static fn ($q) => $q->whereIn('branch_id', $accessibleBranchIds))
+                ->count()
+            : 0;
+
         return view('admin.inventory.index', [
             'metrics' => $this->inventoryService->getOverviewMetrics(),
             'editions' => $editions,
@@ -199,11 +265,15 @@ class InventoryController extends Controller
             'unallocatedUnits' => $unallocatedUnits,
             'selectedBranchId' => $selectedBranchId,
             'branchEditionStockMap' => $branchEditionStockMap,
+            'editionBranchBalances' => $editionBranchBalances,
             'fifoLots' => $fifoLots,
             'lotFilters' => $lotFilters,
             'lotOrigins' => InventoryLotOrigin::cases(),
             'reservedUnits' => $reservedUnits,
             'canManageUnallocated' => $canManageUnallocated,
+            'pendingInboundPoCount' => $pendingInboundPoCount,
+            'pendingInboundTransferCount' => $pendingInboundTransferCount,
+            'pendingDocumentsCount' => $pendingDocumentsCount,
         ]);
     }
 
@@ -268,184 +338,50 @@ class InventoryController extends Controller
      * Entry point: POST /quan-tri/kho-hang/{edition}/nhap-kho (`admin.inventory.receive`)
      * Next step: OrderInventoryService::receiveStock
      */
-    public function receive(InventoryStockReceiptRequest $request, BookEdition $edition): RedirectResponse
+    public function receive(Request $request, BookEdition $edition): RedirectResponse|JsonResponse
     {
         $this->ensureCanAccessCommerceInventory($request);
 
-        try {
-            $movement = $this->inventoryService->receiveStock(
-                edition: $edition,
-                quantity: (int) $request->validated('quantity'),
-                actor: $request->user(),
-                reason: (string) $request->validated('reason'),
-                notes: $request->validated('notes'),
-                idempotencyKey: $request->validated('idempotency_key'),
-            );
-
-            $edition->loadMissing('book:id,title');
-            $displayLabel = $this->formatEditionDisplayName($edition);
-
-            return redirect()
-                ->back()
-                ->with(
-                    'success',
-                    sprintf(
-                        'Đã nhập kho thành công %s: tồn kho %s → %s cuốn.',
-                        $displayLabel,
-                        number_format($movement->stock_before, 0, ',', '.'),
-                        number_format($movement->stock_after, 0, ',', '.'),
-                    ),
-                );
-        } catch (DomainInvariantException $exception) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', $exception->getMessage());
-        }
+        return $this->blockLegacyDirectMutation($request);
     }
 
     /**
-     * Xuất kho thủ công cho một phiên bản sách in.
+     * Xuất kho khác (phi thương mại) theo kho cụ thể cho một phiên bản sách in.
      *
      * Entry point: POST /quan-tri/kho-hang/{edition}/xuat-kho (`admin.inventory.issue`)
-     * Next step: OrderInventoryService::issueStock
+     * Quy tắc: Tuyến biến động trực tiếp cũ đã ngừng sử dụng và luôn đóng an toàn (fail-closed).
      */
-    public function issue(InventoryStockIssueRequest $request, BookEdition $edition): RedirectResponse
+    public function issue(Request $request, BookEdition $edition): RedirectResponse|JsonResponse
     {
         $this->ensureCanAccessCommerceInventory($request);
 
-        try {
-            $movement = $this->inventoryService->issueStock(
-                edition: $edition,
-                quantity: (int) $request->validated('quantity'),
-                actor: $request->user(),
-                reason: (string) $request->validated('reason'),
-                notes: $request->validated('notes'),
-                idempotencyKey: $request->validated('idempotency_key'),
-            );
-
-            $edition->loadMissing('book:id,title');
-            $displayLabel = $this->formatEditionDisplayName($edition);
-
-            return redirect()
-                ->back()
-                ->with(
-                    'success',
-                    sprintf(
-                        'Đã xuất kho thành công %s: tồn kho %s → %s cuốn.',
-                        $displayLabel,
-                        number_format($movement->stock_before, 0, ',', '.'),
-                        number_format($movement->stock_after, 0, ',', '.'),
-                    ),
-                );
-        } catch (DomainInvariantException $exception) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', $exception->getMessage());
-        }
+        return $this->blockLegacyDirectMutation($request);
     }
 
     /**
-     * Điều chỉnh tồn kho mục tiêu sau kiểm kê cho một phiên bản sách in.
+     * Điều chỉnh kiểm kê theo kho cụ thể cho một phiên bản sách in.
      *
      * Entry point: POST /quan-tri/kho-hang/{edition}/dieu-chinh (`admin.inventory.adjust`)
-     * Next step: OrderInventoryService::adjustStock
+     * Quy tắc: Tuyến biến động trực tiếp cũ đã ngừng sử dụng và luôn đóng an toàn (fail-closed).
      */
-    public function adjust(InventoryStockAdjustmentRequest $request, BookEdition $edition): RedirectResponse
+    public function adjust(Request $request, BookEdition $edition): RedirectResponse|JsonResponse
     {
         $this->ensureCanAccessCommerceInventory($request);
 
-        try {
-            $movement = $this->inventoryService->adjustStock(
-                edition: $edition,
-                targetQuantity: (int) $request->validated('target_quantity'),
-                actor: $request->user(),
-                reason: (string) $request->validated('reason'),
-                notes: $request->validated('notes'),
-                idempotencyKey: $request->validated('idempotency_key'),
-            );
-
-            if ($movement === null) {
-                return redirect()
-                    ->back()
-                    ->with('success', 'Số lượng tồn kho không thay đổi.');
-            }
-
-            $edition->loadMissing('book:id,title');
-            $displayLabel = $this->formatEditionDisplayName($edition);
-
-            return redirect()
-                ->back()
-                ->with(
-                    'success',
-                    sprintf(
-                        'Đã điều chỉnh tồn kho %s: %s → %s cuốn.',
-                        $displayLabel,
-                        number_format($movement->stock_before, 0, ',', '.'),
-                        number_format($movement->stock_after, 0, ',', '.'),
-                    ),
-                );
-        } catch (DomainInvariantException $exception) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', $exception->getMessage());
-        }
+        return $this->blockLegacyDirectMutation($request);
     }
 
     /**
-     * Nhập kho hàng loạt nhiều phiên bản sách in trong cùng một giao dịch nguyên tử.
+     * Nhập kho bổ sung hàng loạt nhiều phiên bản sách in vào một kho cụ thể trong cùng giao dịch nguyên tử.
      *
      * Entry point: POST /quan-tri/kho-hang/nhap-hang-loat (`admin.inventory.bulk-receive`)
-     * Next step: OrderInventoryService::bulkReceiveStock
+     * Quy tắc: Tuyến biến động trực tiếp cũ đã ngừng sử dụng và luôn đóng an toàn (fail-closed).
      */
-    public function bulkReceive(BulkInventoryReceiptRequest $request): RedirectResponse
+    public function bulkReceive(Request $request): RedirectResponse|JsonResponse
     {
         $this->ensureCanAccessCommerceInventory($request);
 
-        try {
-            /** @var list<array{book_edition_id: int|string, quantity: int|string}> $rawItems */
-            $rawItems = $request->validated('items');
-            $items = array_map(
-                static fn (array $item): array => [
-                    'book_edition_id' => (int) $item['book_edition_id'],
-                    'quantity' => (int) $item['quantity'],
-                ],
-                $rawItems,
-            );
-
-            $movements = $this->inventoryService->bulkReceiveStock(
-                items: $items,
-                actor: $request->user(),
-                reason: (string) $request->validated('reason'),
-                notes: $request->validated('notes'),
-                idempotencyKey: $request->validated('idempotency_key'),
-            );
-
-            $editionCount = count($movements);
-            $totalReceived = array_reduce(
-                $movements,
-                static fn (int $carry, $movement): int => $carry + (int) $movement->quantity_delta,
-                0,
-            );
-
-            return redirect()
-                ->route('admin.inventory.index')
-                ->with(
-                    'success',
-                    sprintf(
-                        'Đã nhập kho hàng loạt thành công %s phiên bản sách in (tổng cộng +%s cuốn).',
-                        number_format($editionCount, 0, ',', '.'),
-                        number_format($totalReceived, 0, ',', '.'),
-                    ),
-                );
-        } catch (DomainInvariantException $exception) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', $exception->getMessage());
-        }
+        return $this->blockLegacyDirectMutation($request);
     }
 
     /**
@@ -495,6 +431,30 @@ class InventoryController extends Controller
     }
 
     /**
+     * Chặn các tuyến biến động tồn kho trực tiếp cũ sau khi quy trình Chứng từ kho có phê duyệt được kích hoạt.
+     */
+    private function blockLegacyDirectMutation(Request $request): RedirectResponse|JsonResponse
+    {
+        $tablesReady = Schema::hasTable('inventory_documents');
+        $message = $tablesReady
+            ? 'Thao tác biến động tồn kho trực tiếp đã được thay thế bằng quy trình Chứng từ kho có phê duyệt.'
+            : 'Thao tác biến động tồn kho trực tiếp đã bị vô hiệu hóa. Quy trình Chứng từ kho có phê duyệt chưa được khởi tạo cơ sở dữ liệu.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => $message,
+                'code' => $tablesReady
+                    ? 'inventory.legacy_direct_mutation_retired'
+                    : 'inventory.document_workflow_not_initialized',
+            ], $tablesReady ? 422 : 503);
+        }
+
+        return redirect()
+            ->route($tablesReady ? 'admin.inventory-documents.create' : 'admin.inventory.index')
+            ->with('error', $message);
+    }
+
+    /**
      * Đảm bảo nhân sự có quyền vận hành tồn kho (`null` = Super Admin toàn hệ thống, `list<int>` = phạm vi chi nhánh/kho).
      *
      * @return list<int>|null
@@ -510,6 +470,32 @@ class InventoryController extends Controller
         );
 
         return $accessibleBranchIds;
+    }
+
+    /**
+     * Kiểm tra quyền thao tác biến động kho trên đúng `branch_id` được gửi lên (chống giả mạo ID kho).
+     *
+     * @param  list<int>|null  $accessibleBranchIds
+     */
+    private function resolveAuthorizedMutationBranchId(mixed $rawBranchId, ?array $accessibleBranchIds): ?int
+    {
+        if (! Schema::hasTable('inventory_lots') || ! Schema::hasTable('branches')) {
+            return null;
+        }
+
+        $branchId = is_numeric($rawBranchId) && (int) $rawBranchId > 0 ? (int) $rawBranchId : null;
+
+        abort_if(
+            $branchId === null,
+            422,
+            'Vui lòng chọn kho/chi nhánh cụ thể để thực hiện biến động tồn kho.',
+        );
+
+        if ($accessibleBranchIds !== null && ! in_array($branchId, $accessibleBranchIds, true)) {
+            abort(403, 'Bạn không có quyền thực hiện biến động tồn kho tại kho/chi nhánh này.');
+        }
+
+        return $branchId;
     }
 
     /**

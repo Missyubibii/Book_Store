@@ -7,18 +7,23 @@ namespace App\Services\Suppliers;
 use App\Enums\AuditAction;
 use App\Enums\BookFormat;
 use App\Enums\PurchaseOrderStatus;
+use App\Enums\StaffAccessStatus;
 use App\Enums\SupplierStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Models\AuditLog;
 use App\Models\BookEdition;
+use App\Models\GoodsReceipt;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\SupplierOffer;
+use App\Models\SupplierOfferHistory;
 use App\Models\SupplierUser;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -264,13 +269,19 @@ class SupplierService
      *
      * Bất biến quan trọng:
      * - KHÔNG cập nhật `book_editions.stock_quantity`.
-     * - KHÔNG ghi đè `book_editions.price_vnd`.
+     * - KHÔNG ghi đè `book_editions.price_vnd`, giá vốn lô FIFO lịch sử hay đơn giá PO đã lập.
+     * - Luôn ghi nối tiếp (append-only) một bản ghi lịch sử vào `supplier_offer_histories` (nếu bảng tồn tại),
+     *   phân biệt rạch ròi `supplier_confirmed` (đại diện NCC xác nhận) với `staff_recorded` (nhân sự ghi nhận).
      *
      * @param  array<string, mixed>  $data
      */
-    public function upsertOffer(User $actor, Supplier $supplier, array $data): SupplierOffer
-    {
-        return DB::transaction(function () use ($actor, $supplier, $data): SupplierOffer {
+    public function upsertOffer(
+        User $actor,
+        Supplier $supplier,
+        array $data,
+        ?string $sourceType = null,
+    ): SupplierOffer {
+        return DB::transaction(function () use ($actor, $supplier, $data, $sourceType): SupplierOffer {
             $editionId = (int) $data['book_edition_id'];
             $edition = BookEdition::query()->with('book:id,title')->find($editionId);
 
@@ -291,7 +302,12 @@ class SupplierService
             }
 
             $quotedUnitCostVnd = (int) $data['quoted_unit_cost_vnd'];
-            $declaredAvailableQty = max(0, (int) ($data['declared_available_qty'] ?? 0));
+            $hasExplicitDeclaredQty = array_key_exists('declared_available_qty', $data)
+                && $data['declared_available_qty'] !== null
+                && $data['declared_available_qty'] !== '';
+            $declaredAvailableQty = $hasExplicitDeclaredQty
+                ? max(0, (int) $data['declared_available_qty'])
+                : 0;
 
             if ($quotedUnitCostVnd < 0) {
                 throw new DomainInvariantException(
@@ -313,6 +329,9 @@ class SupplierService
                 'is_active' => (bool) $existing->is_active,
             ] : null;
 
+            $now = now();
+            $resolvedSourceType = $this->resolveOfferHistorySourceType($actor, $supplier, $sourceType);
+
             $offer = SupplierOffer::query()->updateOrCreate(
                 [
                     'supplier_id' => $supplier->id,
@@ -327,9 +346,24 @@ class SupplierService
                         : null,
                     'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : true,
                     'notes' => $this->nullableTrim($data['notes'] ?? null),
-                    'last_quoted_at' => now(),
+                    'last_quoted_at' => $now,
                 ],
             );
+
+            if (Schema::hasTable('supplier_offer_histories')) {
+                SupplierOfferHistory::query()->create([
+                    'supplier_offer_id' => $offer->id,
+                    'supplier_id' => $supplier->id,
+                    'book_edition_id' => $edition->id,
+                    'unit_cost_vnd' => (int) $offer->quoted_unit_cost_vnd,
+                    'declared_stock_quantity' => $hasExplicitDeclaredQty ? (int) $offer->declared_available_qty : null,
+                    'lead_time_days' => $offer->lead_time_days,
+                    'source_type' => $resolvedSourceType,
+                    'recorded_by' => $actor->id,
+                    'effective_at' => $now,
+                    'notes' => $offer->notes,
+                ]);
+            }
 
             $this->recordAudit(
                 actor: $actor,
@@ -343,11 +377,15 @@ class SupplierService
                     'declared_available_qty' => (int) $offer->declared_available_qty,
                     'lead_time_days' => $offer->lead_time_days,
                     'is_active' => (bool) $offer->is_active,
+                    'source_type' => $resolvedSourceType,
                 ],
                 reason: sprintf(
-                    'Cập nhật báo giá nhà cung cấp %s cho phiên bản #%d.',
+                    'Cập nhật báo giá nhà cung cấp %s cho phiên bản #%d (%s).',
                     $supplier->code,
                     $edition->id,
+                    $resolvedSourceType === SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED
+                        ? 'Nhà cung cấp xác nhận'
+                        : 'Nhân sự thu mua ghi nhận',
                 ),
             );
 
@@ -356,19 +394,91 @@ class SupplierService
     }
 
     /**
-     * Tìm nhà cung cấp đang hoạt động gắn với tài khoản đại diện.
+     * Xác định chính xác nguồn ghi nhận lịch sử báo giá.
+     *
+     * Bất biến: Nhân sự quản trị ghi nhận giá TUYỆT ĐỐI không bao giờ được gắn nhãn `supplier_confirmed`.
      */
-    public function resolveActiveSupplierForUser(User $user): ?Supplier
+    private function resolveOfferHistorySourceType(User $actor, Supplier $supplier, ?string $requestedSourceType): string
     {
-        $link = SupplierUser::query()
+        $isLinkedSupplierUser = SupplierUser::query()
+            ->where('supplier_id', $supplier->id)
+            ->where('user_id', $actor->id)
+            ->where('is_active', true)
+            ->exists();
+
+        if ($requestedSourceType === SupplierOfferHistory::SOURCE_STAFF_RECORDED) {
+            return SupplierOfferHistory::SOURCE_STAFF_RECORDED;
+        }
+
+        if ($requestedSourceType === SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED) {
+            return $isLinkedSupplierUser
+                ? SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED
+                : SupplierOfferHistory::SOURCE_STAFF_RECORDED;
+        }
+
+        $isSupplierPortalRoute = request()->routeIs('supplier.portal.*');
+        if ($isSupplierPortalRoute && $isLinkedSupplierUser) {
+            return SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED;
+        }
+
+        if ($isLinkedSupplierUser && $actor->staff_access_status !== StaffAccessStatus::Active) {
+            return SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED;
+        }
+
+        return SupplierOfferHistory::SOURCE_STAFF_RECORDED;
+    }
+
+    /**
+     * Lấy danh sách tất cả nhà cung cấp đang hoạt động gắn với tài khoản đại diện.
+     *
+     * Bảo đảm cách ly đa nhà cung cấp: chỉ trả về nhà cung cấp có `supplier_users.is_active = true`
+     * và `suppliers.status = active`.
+     *
+     * @return Collection<int, Supplier>
+     */
+    public function resolveActiveSuppliersForUser(User $user): Collection
+    {
+        $links = SupplierUser::query()
             ->with('supplier')
             ->where('user_id', $user->id)
             ->where('is_active', true)
             ->whereHas('supplier', static fn ($query) => $query->where('status', SupplierStatus::Active->value))
             ->orderBy('id')
-            ->first();
+            ->get();
 
-        return $link?->supplier;
+        $suppliers = $links
+            ->pluck('supplier')
+            ->filter(static fn (mixed $supplier): bool => $supplier instanceof Supplier)
+            ->unique('id')
+            ->values();
+
+        return new Collection($suppliers->all());
+    }
+
+    /**
+     * Tìm nhà cung cấp đang hoạt động gắn với tài khoản đại diện.
+     *
+     * Nếu `$selectedSupplierId` được truyền và thuộc danh sách liên kết hợp lệ của người dùng,
+     * trả về đúng nhà cung cấp đó; ngược lại tự động rơi về nhà cung cấp hợp lệ đầu tiên.
+     */
+    public function resolveActiveSupplierForUser(User $user, ?int $selectedSupplierId = null): ?Supplier
+    {
+        $suppliers = $this->resolveActiveSuppliersForUser($user);
+
+        if ($suppliers->isEmpty()) {
+            return null;
+        }
+
+        if ($selectedSupplierId !== null && $selectedSupplierId > 0) {
+            $matched = $suppliers->firstWhere('id', $selectedSupplierId);
+            if ($matched instanceof Supplier) {
+                return $matched;
+            }
+        }
+
+        $first = $suppliers->first();
+
+        return $first instanceof Supplier ? $first : null;
     }
 
     /**
@@ -379,14 +489,56 @@ class SupplierService
     public function getSupplierOffers(Supplier $supplier): Collection
     {
         return SupplierOffer::query()
-            ->with(['bookEdition.book:id,title,slug'])
+            ->with(['bookEdition.book:id,title,slug,cover_path'])
             ->where('supplier_id', $supplier->id)
             ->orderByDesc('updated_at')
             ->get();
     }
 
     /**
-     * Lấy danh sách đơn đặt mua thuộc duy nhất một Nhà cung cấp.
+     * Phân trang danh sách báo giá thuộc duy nhất một Nhà cung cấp cho Cổng đối tác.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return LengthAwarePaginator<int, SupplierOffer>
+     */
+    public function paginateSupplierOffers(Supplier $supplier, array $filters = [], int $perPage = 12): LengthAwarePaginator
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $status = trim((string) ($filters['status'] ?? ''));
+
+        $query = SupplierOffer::query()
+            ->with(['bookEdition.book:id,title,slug,cover_path'])
+            ->where('supplier_id', $supplier->id);
+
+        if ($search !== '') {
+            $query->where(static function ($sub) use ($search): void {
+                $sub->where('supplier_sku', 'like', "%{$search}%")
+                    ->orWhereHas('bookEdition', static function ($editionQuery) use ($search): void {
+                        $editionQuery->where('edition_label', 'like', "%{$search}%")
+                            ->orWhere('sku', 'like', "%{$search}%")
+                            ->orWhere('isbn', 'like', "%{$search}%")
+                            ->orWhereHas('book', static function ($bookQuery) use ($search): void {
+                                $bookQuery->where('title', 'like', "%{$search}%");
+                            });
+                    });
+            });
+        }
+
+        if ($status === 'active') {
+            $query->where('is_active', true);
+        } elseif ($status === 'inactive') {
+            $query->where('is_active', false);
+        }
+
+        return $query
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    /**
+     * Lấy danh sách đơn đặt mua thuộc duy nhất một Nhà cung cấp (loại trừ bản nháp).
      *
      * @return Collection<int, PurchaseOrder>
      */
@@ -398,6 +550,270 @@ class SupplierService
             ->where('status', '!=', PurchaseOrderStatus::Draft->value)
             ->orderByDesc('created_at')
             ->get();
+    }
+
+    /**
+     * Phân trang danh sách đơn đặt mua thuộc duy nhất một Nhà cung cấp (luôn loại trừ trạng thái `draft`).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return LengthAwarePaginator<int, PurchaseOrder>
+     */
+    public function paginateSupplierPurchaseOrders(Supplier $supplier, array $filters = [], int $perPage = 12): LengthAwarePaginator
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $status = trim((string) ($filters['status'] ?? ''));
+        $dateFrom = trim((string) ($filters['date_from'] ?? ''));
+        $dateTo = trim((string) ($filters['date_to'] ?? ''));
+
+        $allowedStatuses = array_values(array_filter(
+            PurchaseOrderStatus::values(),
+            static fn (string $value): bool => $value !== PurchaseOrderStatus::Draft->value,
+        ));
+
+        $query = PurchaseOrder::query()
+            ->with(['warehouseBranch:id,code,name', 'items'])
+            ->withCount(['items', 'goodsReceipts'])
+            ->where('supplier_id', $supplier->id)
+            ->where('status', '!=', PurchaseOrderStatus::Draft->value);
+
+        if ($search !== '') {
+            $query->where('po_code', 'like', "%{$search}%");
+        }
+
+        if ($status !== '' && in_array($status, $allowedStatuses, true)) {
+            $query->where('status', $status);
+        }
+
+        if ($dateFrom !== '') {
+            $query->where('created_at', '>=', Carbon::parse($dateFrom)->startOfDay());
+        }
+
+        if ($dateTo !== '') {
+            $query->where('created_at', '<=', Carbon::parse($dateTo)->endOfDay());
+        }
+
+        return $query
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    /**
+     * Phân trang lịch sử phiếu nhập kho (Goods Receipts) thuộc duy nhất một Nhà cung cấp.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return LengthAwarePaginator<int, GoodsReceipt>
+     */
+    public function paginateSupplierTransactions(Supplier $supplier, array $filters = [], int $perPage = 15): LengthAwarePaginator
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $dateFrom = trim((string) ($filters['date_from'] ?? ''));
+        $dateTo = trim((string) ($filters['date_to'] ?? ''));
+
+        $query = GoodsReceipt::query()
+            ->with([
+                'purchaseOrder:id,po_code,status,total_amount_vnd',
+                'warehouseBranch:id,code,name',
+                'inventoryLots:id,goods_receipt_id,book_edition_id,unit_cost_vnd,original_quantity',
+            ])
+            ->where('supplier_id', $supplier->id);
+
+        if ($search !== '') {
+            $query->where(static function ($sub) use ($search): void {
+                $sub->where('receipt_code', 'like', "%{$search}%")
+                    ->orWhereHas('purchaseOrder', static function ($poQuery) use ($search): void {
+                        $poQuery->where('po_code', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if ($dateFrom !== '') {
+            $query->where('received_at', '>=', Carbon::parse($dateFrom)->startOfDay());
+        }
+
+        if ($dateTo !== '') {
+            $query->where('received_at', '<=', Carbon::parse($dateTo)->endOfDay());
+        }
+
+        return $query
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    /**
+     * Tổng hợp chỉ số vận hành thực tế cho trang Tổng quan Cổng Nhà cung cấp.
+     *
+     * Tách biệt rõ:
+     * - Giá trị đơn đặt mua (PO đã gửi/xác nhận/nhận hàng, loại trừ nháp và đã hủy).
+     * - Giá trị hàng đã nhập kho thực tế (từ `goods_receipts.total_cost_vnd`).
+     *
+     * @return array<string, mixed>
+     */
+    public function getPortalOverviewData(Supplier $supplier): array
+    {
+        $poBaseQuery = PurchaseOrder::query()
+            ->where('supplier_id', $supplier->id)
+            ->where('status', '!=', PurchaseOrderStatus::Draft->value);
+
+        $statusCounts = (clone $poBaseQuery)
+            ->selectRaw('status, COUNT(*) as aggregate_count, COALESCE(SUM(total_amount_vnd), 0) as aggregate_value')
+            ->groupBy('status')
+            ->get()
+            ->keyBy(static fn (PurchaseOrder $row): string => $row->status->value);
+
+        $submittedCount = (int) ($statusCounts->get(PurchaseOrderStatus::Submitted->value)?->aggregate_count ?? 0);
+        $confirmedCount = (int) ($statusCounts->get(PurchaseOrderStatus::SupplierConfirmed->value)?->aggregate_count ?? 0);
+        $partiallyReceivedCount = (int) ($statusCounts->get(PurchaseOrderStatus::PartiallyReceived->value)?->aggregate_count ?? 0);
+        $receivedCount = (int) ($statusCounts->get(PurchaseOrderStatus::Received->value)?->aggregate_count ?? 0);
+        $cancelledCount = (int) ($statusCounts->get(PurchaseOrderStatus::Cancelled->value)?->aggregate_count ?? 0);
+
+        $totalPoValueVnd = (int) (clone $poBaseQuery)
+            ->where('status', '!=', PurchaseOrderStatus::Cancelled->value)
+            ->sum('total_amount_vnd');
+
+        $totalReceivedValueVnd = (int) GoodsReceipt::query()
+            ->where('supplier_id', $supplier->id)
+            ->sum('total_cost_vnd');
+
+        $totalReceiptsCount = (int) GoodsReceipt::query()
+            ->where('supplier_id', $supplier->id)
+            ->count();
+
+        $activeOffersCount = (int) SupplierOffer::query()
+            ->where('supplier_id', $supplier->id)
+            ->where('is_active', true)
+            ->count();
+
+        $totalOffersCount = (int) SupplierOffer::query()
+            ->where('supplier_id', $supplier->id)
+            ->count();
+
+        $pendingActionPos = (clone $poBaseQuery)
+            ->with(['warehouseBranch:id,code,name', 'items'])
+            ->where('status', PurchaseOrderStatus::Submitted->value)
+            ->orderBy('expected_delivery_date')
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get();
+
+        $recentPos = (clone $poBaseQuery)
+            ->with(['warehouseBranch:id,code,name', 'items'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+
+        $upcomingDeliveries = (clone $poBaseQuery)
+            ->with(['warehouseBranch:id,code,name'])
+            ->whereIn('status', [
+                PurchaseOrderStatus::Submitted->value,
+                PurchaseOrderStatus::SupplierConfirmed->value,
+                PurchaseOrderStatus::PartiallyReceived->value,
+            ])
+            ->whereNotNull('expected_delivery_date')
+            ->orderBy('expected_delivery_date')
+            ->limit(5)
+            ->get();
+
+        $recentOffers = SupplierOffer::query()
+            ->with(['bookEdition.book:id,title,cover_path'])
+            ->where('supplier_id', $supplier->id)
+            ->orderByDesc('updated_at')
+            ->limit(5)
+            ->get();
+
+        // Tóm tắt giá trị PO và giá trị đã nhập kho theo 6 tháng gần nhất (tính bằng PHP để tương thích SQLite/MySQL)
+        $sixMonthsAgo = now()->startOfMonth()->subMonths(5);
+        $periodPos = (clone $poBaseQuery)
+            ->where('status', '!=', PurchaseOrderStatus::Cancelled->value)
+            ->where('created_at', '>=', $sixMonthsAgo)
+            ->get(['id', 'total_amount_vnd', 'created_at']);
+
+        $periodReceipts = GoodsReceipt::query()
+            ->where('supplier_id', $supplier->id)
+            ->where('received_at', '>=', $sixMonthsAgo)
+            ->get(['id', 'total_cost_vnd', 'total_quantity_received', 'received_at']);
+
+        $monthlyMap = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $month = now()->startOfMonth()->subMonths($i);
+            $key = $month->format('Y-m');
+            $monthlyMap[$key] = [
+                'month_key' => $key,
+                'label' => 'Tháng '.$month->format('m/Y'),
+                'po_count' => 0,
+                'po_value_vnd' => 0,
+                'received_value_vnd' => 0,
+                'received_quantity' => 0,
+            ];
+        }
+
+        foreach ($periodPos as $po) {
+            if ($po->created_at === null) {
+                continue;
+            }
+            $key = $po->created_at->format('Y-m');
+            if (isset($monthlyMap[$key])) {
+                $monthlyMap[$key]['po_count']++;
+                $monthlyMap[$key]['po_value_vnd'] += (int) $po->total_amount_vnd;
+            }
+        }
+
+        foreach ($periodReceipts as $receipt) {
+            if ($receipt->received_at === null) {
+                continue;
+            }
+            $key = $receipt->received_at->format('Y-m');
+            if (isset($monthlyMap[$key])) {
+                $monthlyMap[$key]['received_value_vnd'] += (int) $receipt->total_cost_vnd;
+                $monthlyMap[$key]['received_quantity'] += (int) $receipt->total_quantity_received;
+            }
+        }
+
+        $monthlySummary = array_values(array_filter(
+            $monthlyMap,
+            static fn (array $row): bool => $row['po_count'] > 0 || $row['received_value_vnd'] > 0,
+        ));
+
+        return [
+            'kpis' => [
+                'submitted_po_count' => $submittedCount,
+                'confirmed_po_count' => $confirmedCount,
+                'partially_received_po_count' => $partiallyReceivedCount,
+                'received_po_count' => $receivedCount,
+                'cancelled_po_count' => $cancelledCount,
+                'active_offers_count' => $activeOffersCount,
+                'total_offers_count' => $totalOffersCount,
+                'total_po_value_vnd' => $totalPoValueVnd,
+                'total_received_value_vnd' => $totalReceivedValueVnd,
+                'total_receipts_count' => $totalReceiptsCount,
+            ],
+            'pending_action_pos' => $pendingActionPos,
+            'recent_pos' => $recentPos,
+            'upcoming_deliveries' => $upcomingDeliveries,
+            'recent_offers' => $recentOffers,
+            'monthly_summary' => $monthlySummary,
+        ];
+    }
+
+    /**
+     * Chuẩn hóa nhãn vai trò tài khoản đại diện nhà cung cấp sang tiếng Việt tự nhiên.
+     */
+    public static function formatSupplierRoleLabel(?string $roleLabel): string
+    {
+        $normalized = strtolower(trim((string) $roleLabel));
+
+        return match ($normalized) {
+            '', 'representative' => 'Người đại diện',
+            'manager' => 'Quản lý cung ứng',
+            'sales' => 'Nhân viên kinh doanh',
+            'accountant' => 'Kế toán đối soát',
+            'coordinator' => 'Điều phối đơn hàng',
+            default => trim((string) $roleLabel),
+        };
     }
 
     /**

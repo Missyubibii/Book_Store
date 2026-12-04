@@ -437,7 +437,10 @@ class FulfillmentService
                 occurredAt: $now,
             );
 
-            return $freshShipment->refresh();
+            $failedShipment = $freshShipment->refresh()->loadMissing('order:id,order_code,fulfillment_branch_id');
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyDeliveryFailed($failedShipment, $actor);
+
+            return $failedShipment;
         });
     }
 

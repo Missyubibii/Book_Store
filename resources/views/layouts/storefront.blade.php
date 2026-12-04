@@ -20,6 +20,24 @@
         $sfCart = app(\App\Services\Storefront\ShoppingCartService::class)->summary();
         $sfCartQty = (int) ($sfCart['total_quantity'] ?? 0);
         $sfCartLines = (array) ($sfCart['lines'] ?? []);
+
+        $sfAuthUser = auth()->user();
+        $sfNeedsStaffPasswordChange = $sfAuthUser !== null
+            && $sfAuthUser->must_change_password
+            && in_array($sfAuthUser->staff_access_status, [\App\Enums\StaffAccessStatus::Pending, \App\Enums\StaffAccessStatus::Active], true);
+
+        $sfAdminLandingUrl = null;
+        $sfCanAccessSupplierPortal = false;
+        if ($sfAuthUser !== null) {
+            $sfAuthService = app(\App\Services\Authorization\AuthorizationService::class);
+            if (! $sfNeedsStaffPasswordChange && $sfAuthService->canAccessAdminWorkspace($sfAuthUser)) {
+                $sfAdminLandingUrl = $sfAuthService->resolveDefaultWorkspaceRoute($sfAuthUser);
+            }
+
+            $sfCanAccessSupplierPortal = \Illuminate\Support\Facades\Schema::hasTable('supplier_users')
+                && \Illuminate\Support\Facades\Schema::hasTable('suppliers')
+                && \Illuminate\Support\Facades\Gate::forUser($sfAuthUser)->allows('accessPortal', \App\Models\Supplier::class);
+        }
     @endphp
 
     <div class="bs-sf-shell" data-storefront-root>
@@ -219,18 +237,29 @@
                                 </div>
 
                                 <div class="bs-sf-popover-actions">
-                                    @if (
-                                        auth()->user()->must_change_password
-                                        && in_array(auth()->user()->staff_access_status, [\App\Enums\StaffAccessStatus::Pending, \App\Enums\StaffAccessStatus::Active], true)
-                                    )
+                                    @if ($sfNeedsStaffPasswordChange)
                                         <a href="{{ route('staff.onboarding.password.edit') }}" class="bs-sf-btn-accent-sm">
                                             Đổi mật khẩu bắt buộc
                                         </a>
-                                    @elseif (app(\App\Services\Authorization\AuthorizationService::class)->isEffectiveSuperAdmin(auth()->user()))
-                                        <a href="{{ route('admin.dashboard') }}" class="bs-sf-btn-accent-sm">
-                                            Không gian quản trị hệ thống
-                                        </a>
                                     @endif
+
+                                    <div class="bs-ws-switcher" role="group" aria-label="Chuyển không gian làm việc">
+                                        <p class="bs-ws-heading">Không gian làm việc</p>
+                                        <a href="{{ route('home') }}" class="bs-ws-item is-active" aria-current="true">
+                                            <span class="bs-ws-label">Trang chủ Book_Store</span>
+                                            <span class="bs-ws-active-pill">Đang mở</span>
+                                        </a>
+                                        @if ($sfAdminLandingUrl !== null)
+                                            <a href="{{ $sfAdminLandingUrl }}" class="bs-ws-item">
+                                                <span class="bs-ws-label">Trang quản trị</span>
+                                            </a>
+                                        @endif
+                                        @if ($sfCanAccessSupplierPortal)
+                                            <a href="{{ route('supplier.portal.index') }}" class="bs-ws-item">
+                                                <span class="bs-ws-label">Cổng nhà cung cấp</span>
+                                            </a>
+                                        @endif
+                                    </div>
 
                                     @unless (auth()->user()->hasVerifiedEmail())
                                         <a href="{{ route('verification.notice') }}" class="bs-sf-btn-accent-sm">
@@ -335,18 +364,29 @@
                             <p class="bs-sf-account-email">{{ auth()->user()->email }}</p>
                         </div>
 
-                        @if (
-                            auth()->user()->must_change_password
-                            && in_array(auth()->user()->staff_access_status, [\App\Enums\StaffAccessStatus::Pending, \App\Enums\StaffAccessStatus::Active], true)
-                        )
+                        @if ($sfNeedsStaffPasswordChange)
                             <a href="{{ route('staff.onboarding.password.edit') }}" class="bs-sf-btn-accent-sm">
                                 Đổi mật khẩu bắt buộc
                             </a>
-                        @elseif (app(\App\Services\Authorization\AuthorizationService::class)->isEffectiveSuperAdmin(auth()->user()))
-                            <a href="{{ route('admin.dashboard') }}" class="bs-sf-btn-accent-sm">
-                                Không gian quản trị hệ thống
-                            </a>
                         @endif
+
+                        <div class="bs-ws-switcher" role="group" aria-label="Chuyển không gian làm việc">
+                            <p class="bs-ws-heading">Không gian làm việc</p>
+                            <a href="{{ route('home') }}" class="bs-ws-item is-active" aria-current="true" data-panel-close="mobile-menu">
+                                <span class="bs-ws-label">Trang chủ Book_Store</span>
+                                <span class="bs-ws-active-pill">Đang mở</span>
+                            </a>
+                            @if ($sfAdminLandingUrl !== null)
+                                <a href="{{ $sfAdminLandingUrl }}" class="bs-ws-item" data-panel-close="mobile-menu">
+                                    <span class="bs-ws-label">Trang quản trị</span>
+                                </a>
+                            @endif
+                            @if ($sfCanAccessSupplierPortal)
+                                <a href="{{ route('supplier.portal.index') }}" class="bs-ws-item" data-panel-close="mobile-menu">
+                                    <span class="bs-ws-label">Cổng nhà cung cấp</span>
+                                </a>
+                            @endif
+                        </div>
 
                         @unless (auth()->user()->hasVerifiedEmail())
                             <a href="{{ route('verification.notice') }}" class="bs-sf-btn-accent-sm">

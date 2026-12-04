@@ -1,11 +1,12 @@
 {{--
-    Màn hình Lập Phiếu Điều chuyển Tồn kho Nội bộ Hợp nhất
+    Màn hình Lập Phiếu Điều chuyển Tồn kho Nội bộ Hợp nhất kèm Lưới Tồn kho Tìm kiếm được
     - Entry point: GET /quan-tri/dieu-chuyen/tao-moi (`admin.transfers.create`)
-    - Luồng tương tác:
-      1. Chọn phương thức điều chuyển (`single` 1 chặng hoặc `two_leg` 2 chặng qua Kho trung tâm).
-      2. Chọn tuyến 2 đầu kho (Kho xuất | nút đảo chiều ⇄ | Kho nhận) do `initTransferCreateForm` (`resources/js/admin.js`) điều khiển.
-      3. Thêm / chỉnh sửa nhiều dòng sách in, đối chiếu tồn khả dụng tại kho xuất thực tế (`branchStockMap`).
-      4. Gửi cặp trường chuẩn `source_branch_id` / `destination_branch_id` tới `admin.transfers.store` hoặc `admin.transfers.store-branch-to-branch`.
+    - API Lưới tồn kho: GET /quan-tri/dieu-chuyen/ton-kho (`admin.transfers.inventory-grid`)
+    - Luồng tương tác 4 phần (do `initTransferInventoryGrid` trong `resources/js/transfer-grid-branch.js` điều khiển):
+      1. Tuyến điều chuyển (1 chặng / 2 chặng qua Kho trung tâm, 2 thẻ đầu kho + nút đảo chiều ⇄).
+      2. So sánh tồn kho và chọn sách (Lưới thẻ 12/trang mặc định + Bảng gọn 7/trang, tìm kiếm, lọc, gợi ý bổ sung).
+      3. Danh sách sách đã chọn (bảo toàn qua tìm kiếm/lọc/phân trang, tái kiểm tra tồn khi đổi kho xuất).
+      4. Rà soát và xác nhận lập phiếu (ghi chú + gửi cặp `items[i][book_edition_id]` & `items[i][quantity]`).
 --}}
 @extends('layouts.admin')
 
@@ -24,7 +25,6 @@
         : route('admin.transfers.store');
     $centralName = $centralWarehouse?->name ?? 'Kho Trung tâm Book_Store';
     $centralCode = $centralWarehouse?->code ?? '';
-    $editionsById = collect($editionCatalog)->keyBy(static fn (array $item): string => (string) $item['id']);
     $branchesById = $retailBranches->keyBy(static fn ($branch): string => (string) $branch->id);
 
     $resolveBranchLabel = static function (string $id) use ($centralWarehouse, $centralName, $branchesById): string {
@@ -41,29 +41,27 @@
 
     $initialSourceName = $resolveBranchLabel($initialEffectiveSourceId);
     $initialDestName = $resolveBranchLabel($initialEffectiveDestId);
-
-    $formatEditionOptionLabel = static function (array $ed) use ($initialEffectiveSourceId, $branchStockMap): string {
-        $base = $ed['title'].' — '.$ed['edition_label'].' (SKU: '.$ed['sku'].')';
-        if ($initialEffectiveSourceId === '') {
-            return $base.' — Chọn kho xuất để xem tồn';
-        }
-        $optAvail = (int) ($branchStockMap[(int) $initialEffectiveSourceId][(int) $ed['id']] ?? 0);
-
-        return $optAvail > 0
-            ? $base.' — Tồn khả dụng: '.number_format($optAvail, 0, ',', '.').' cuốn'
-            : $base.' — Hết hàng (0 cuốn)';
-    };
+    $initialSelectedItems = $initialSelectedItems ?? [];
+    $initialTotalUnits = array_reduce(
+        $initialSelectedItems,
+        static fn (int $carry, array $row): int => $carry + max(0, (int) ($row['quantity'] ?? 0)),
+        0,
+    );
+    $ssrGridItems = $initialGridData['items'] ?? [];
+    $ssrGridMeta = $initialGridData['meta'] ?? ['page' => 1, 'last_page' => 1, 'total' => 0, 'per_page' => 12];
 @endphp
 
 <div class="bs-ad-dashboard-canvas" data-transfer-create-page>
     <x-admin.page-header
         title="Tạo phiếu điều chuyển nội bộ"
-        subtitle="Luân chuyển sách in giữa Kho trung tâm và Chi nhánh bán lẻ, kiểm soát tồn khả dụng và bảo toàn giá vốn FIFO"
+        subtitle="Luân chuyển sách in giữa Kho trung tâm và Chi nhánh bán lẻ, so sánh tồn kho hai đầu và bảo toàn giá vốn FIFO"
     >
         <x-slot:breadcrumb>
             <nav class="bs-ad-breadcrumb" aria-label="Đường dẫn điều hướng">
-                <a href="{{ route('admin.dashboard') }}">Tổng quan quản trị</a>
-                <span aria-hidden="true">/</span>
+                @if (auth()->user() && app(\App\Services\Authorization\AuthorizationService::class)->isEffectiveSuperAdmin(auth()->user()))
+                    <a href="{{ route('admin.dashboard') }}">Tổng quan quản trị</a>
+                    <span aria-hidden="true">/</span>
+                @endif
                 <a href="{{ route('admin.transfers.index') }}">Điều chuyển nội bộ</a>
                 <span aria-hidden="true">/</span>
                 <span aria-current="page">Tạo mới</span>
@@ -90,6 +88,7 @@
                 action="{{ $formAction }}"
                 class="flex flex-col gap-6"
                 data-transfer-form
+                data-bs-transfer-bound="1"
                 novalidate
             >
                 @csrf
@@ -109,10 +108,10 @@
                     </div>
                 @endif
 
-                {{-- Bước 1: Chọn phương thức điều chuyển (2 lựa chọn loại trừ nhau) --}}
+                {{-- ==================== PHẦN 1. TUYẾN ĐIỀU CHUYỂN ==================== --}}
                 <fieldset class="flex flex-col gap-3 min-w-0">
                     <legend class="text-sm font-semibold text-[#1D1D1F]">
-                        1. Chọn phương thức điều chuyển <span class="text-[#D70015]">*</span>
+                        1. Chọn phương thức và tuyến điều chuyển <span class="text-[#D70015]">*</span>
                     </legend>
 
                     <div class="bs-transfer-mode-grid">
@@ -173,40 +172,20 @@
                     </div>
                 </fieldset>
 
-                {{-- Bước 2: Bộ chọn tuyến 2 điểm kho kèm nút đảo chiều hai chiều ⇄ --}}
-                <div class="flex flex-col gap-4 min-w-0 border-t border-[#E5E5EA] pt-5" data-transfer-route-section>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <h3 class="text-sm font-semibold text-[#1D1D1F]">
-                            2. Tuyến kho xuất và kho nhận <span class="text-[#D70015]">*</span>
-                        </h3>
-                        <span class="text-xs text-[#6E6E73]">
-                            Nhấn nút đảo chiều để hoán đổi nhanh kho xuất và kho nhận
-                        </span>
-                    </div>
-
+                <div class="flex flex-col gap-4 min-w-0" data-transfer-route-section>
                     <div class="bs-transfer-route-stage">
-                        {{-- Thẻ trái: Kho xuất --}}
                         <div class="bs-transfer-endpoint-card" data-endpoint-card="source">
                             <div class="bs-transfer-endpoint-header">
                                 <span class="bs-transfer-endpoint-label">Kho xuất</span>
-                                <span
-                                    class="bs-transfer-endpoint-badge {{ $isCentralSource ? '' : 'bs-hidden' }}"
-                                    data-source-central-badge
-                                >
+                                <span class="bs-transfer-endpoint-badge {{ $isCentralSource ? '' : 'bs-hidden' }}" data-source-central-badge>
                                     Kho trung tâm · Cố định
                                 </span>
-                                <span
-                                    class="bs-transfer-endpoint-badge {{ $isCentralSource ? 'bs-hidden' : '' }}"
-                                    data-source-retail-badge
-                                >
+                                <span class="bs-transfer-endpoint-badge {{ $isCentralSource ? 'bs-hidden' : '' }}" data-source-retail-badge>
                                     Chi nhánh bán lẻ
                                 </span>
                             </div>
 
-                            <div
-                                class="bs-transfer-endpoint-fixed {{ $isCentralSource ? '' : 'bs-hidden' }}"
-                                data-source-central
-                            >
+                            <div class="bs-transfer-endpoint-fixed {{ $isCentralSource ? '' : 'bs-hidden' }}" data-source-central>
                                 <span class="text-sm font-semibold text-[#1D1D1F] break-words">{{ $centralName }}</span>
                                 @if ($centralCode !== '')
                                     <span class="text-xs text-[#6E6E73]">Mã kho: {{ $centralCode }}</span>
@@ -215,11 +194,7 @@
 
                             <div class="{{ $isCentralSource ? 'bs-hidden' : '' }}" data-source-retail>
                                 <label for="transfer-source-retail" class="sr-only">Chọn chi nhánh xuất hàng</label>
-                                <select
-                                    id="transfer-source-retail"
-                                    data-source-retail-select
-                                    class="bs-ad-select"
-                                >
+                                <select id="transfer-source-retail" data-source-retail-select class="bs-ad-select">
                                     <option value="">-- Chọn chi nhánh bán lẻ xuất --</option>
                                     @foreach ($retailBranches as $branch)
                                         <option value="{{ $branch->id }}" @selected($sourceSelectInitialValue === (string) $branch->id)>
@@ -230,7 +205,6 @@
                             </div>
                         </div>
 
-                        {{-- Nút đảo chiều ⇄ nằm giữa 2 thẻ điểm kho --}}
                         <div class="bs-transfer-swap-wrap">
                             <button
                                 type="button"
@@ -247,28 +221,18 @@
                             </button>
                         </div>
 
-                        {{-- Thẻ phải: Kho nhận --}}
                         <div class="bs-transfer-endpoint-card" data-endpoint-card="dest">
                             <div class="bs-transfer-endpoint-header">
                                 <span class="bs-transfer-endpoint-label">Kho nhận</span>
-                                <span
-                                    class="bs-transfer-endpoint-badge {{ $isCentralDest ? '' : 'bs-hidden' }}"
-                                    data-dest-central-badge
-                                >
+                                <span class="bs-transfer-endpoint-badge {{ $isCentralDest ? '' : 'bs-hidden' }}" data-dest-central-badge>
                                     Kho trung tâm · Cố định
                                 </span>
-                                <span
-                                    class="bs-transfer-endpoint-badge {{ $isCentralDest ? 'bs-hidden' : '' }}"
-                                    data-dest-retail-badge
-                                >
+                                <span class="bs-transfer-endpoint-badge {{ $isCentralDest ? 'bs-hidden' : '' }}" data-dest-retail-badge>
                                     Chi nhánh bán lẻ
                                 </span>
                             </div>
 
-                            <div
-                                class="bs-transfer-endpoint-fixed {{ $isCentralDest ? '' : 'bs-hidden' }}"
-                                data-dest-central
-                            >
+                            <div class="bs-transfer-endpoint-fixed {{ $isCentralDest ? '' : 'bs-hidden' }}" data-dest-central>
                                 <span class="text-sm font-semibold text-[#1D1D1F] break-words">{{ $centralName }}</span>
                                 @if ($centralCode !== '')
                                     <span class="text-xs text-[#6E6E73]">Mã kho: {{ $centralCode }}</span>
@@ -277,11 +241,7 @@
 
                             <div class="{{ $isCentralDest ? 'bs-hidden' : '' }}" data-dest-retail>
                                 <label for="transfer-dest-retail" class="sr-only">Chọn chi nhánh nhận hàng</label>
-                                <select
-                                    id="transfer-dest-retail"
-                                    data-dest-retail-select
-                                    class="bs-ad-select"
-                                >
+                                <select id="transfer-dest-retail" data-dest-retail-select class="bs-ad-select">
                                     <option value="">-- Chọn chi nhánh bán lẻ nhận --</option>
                                     @foreach ($retailBranches as $branch)
                                         <option value="{{ $branch->id }}" @selected($destSelectInitialValue === (string) $branch->id)>
@@ -293,15 +253,10 @@
                         </div>
                     </div>
 
-                    <p
-                        class="text-sm font-medium text-[#D70015] bs-hidden"
-                        role="alert"
-                        data-transfer-same-branch-error
-                    >
+                    <p class="text-sm font-medium text-[#D70015] bs-hidden" role="alert" data-transfer-same-branch-error>
                         Chi nhánh bán lẻ nhận phải khác chi nhánh bán lẻ xuất.
                     </p>
 
-                    {{-- Xem trước tuyến điều chuyển gọn bên dưới 2 thẻ kho --}}
                     <div class="bs-transfer-route-preview flex-col items-start gap-2" aria-live="polite" data-transfer-route-preview>
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="font-medium" data-preview-prefix>{{ $isTwoLeg ? 'Tuyến 2 chặng:' : 'Tuyến 1 chặng:' }}</span>
@@ -324,20 +279,163 @@
                     @enderror
                 </div>
 
-                {{-- Bước 3: Danh sách nhiều dòng sách in điều chuyển --}}
+                {{-- ==================== PHẦN 2. SO SÁNH TỒN KHO VÀ CHỌN SÁCH ==================== --}}
+                <div class="flex flex-col gap-3 min-w-0 border-t border-[#E5E5EA] pt-5" data-transfer-grid-section>
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-semibold text-[#1D1D1F]">
+                                2. So sánh tồn kho và chọn sách điều chuyển <span class="text-[#D70015]">*</span>
+                            </h3>
+                            <p class="text-xs text-[#6E6E73] mt-0.5 break-words">
+                                Đối chiếu tồn khả dụng tại kho xuất, tồn kho nhận, hàng đang nhập về và gợi ý bổ sung tự động.
+                            </p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <x-admin.button type="button" variant="secondary" size="sm" data-tg-apply-suggestions>
+                                Chọn theo gợi ý bổ sung
+                            </x-admin.button>
+
+                            <div class="bs-tg-view-toggle" role="group" aria-label="Chế độ hiển thị danh sách tồn kho">
+                                <button type="button" class="bs-tg-view-btn is-active" data-tg-view-btn="grid" aria-pressed="true">
+                                    Lưới
+                                </button>
+                                <button type="button" class="bs-tg-view-btn" data-tg-view-btn="table" aria-pressed="false">
+                                    Bảng gọn
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bs-tg-toolbar">
+                        <div class="bs-tg-toolbar-row">
+                            <div class="bs-tg-field bs-tg-field-search">
+                                <label for="tg-search" class="bs-tg-label">Tìm kiếm sách (có dấu hoặc không dấu)</label>
+                                <input
+                                    id="tg-search"
+                                    type="search"
+                                    class="bs-tg-input"
+                                    data-tg-search
+                                    placeholder="Tên sách, tác giả, ISBN, SKU, phiên bản..."
+                                    autocomplete="off"
+                                >
+                            </div>
+
+                            <div class="bs-tg-field">
+                                <label for="tg-filter" class="bs-tg-label">Tình trạng tại kho nhận</label>
+                                <select id="tg-filter" class="bs-tg-select" data-tg-filter>
+                                    <option value="all">Tất cả phiên bản</option>
+                                    <option value="out_of_stock">Hết hàng (0 cuốn)</option>
+                                    <option value="low_stock">Sắp hết hàng</option>
+                                    <option value="in_stock">Còn hàng đủ</option>
+                                    <option value="can_replenish">Có thể bổ sung ngay</option>
+                                </select>
+                            </div>
+
+                            <div class="bs-tg-field">
+                                <label for="tg-category" class="bs-tg-label">Danh mục</label>
+                                <select id="tg-category" class="bs-tg-select" data-tg-category>
+                                    <option value="">Tất cả danh mục</option>
+                                    @foreach ($categories ?? [] as $cat)
+                                        <option value="{{ $cat->id }}">{{ $cat->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+
+                            <div class="bs-tg-field">
+                                <label for="tg-sort" class="bs-tg-label">Sắp xếp</label>
+                                <select id="tg-sort" class="bs-tg-select" data-tg-sort>
+                                    <option value="dest_asc">Tồn kho nhận tăng dần</option>
+                                    <option value="dest_desc">Tồn kho nhận giảm dần</option>
+                                    <option value="source_desc">Tồn kho xuất giảm dần</option>
+                                    <option value="source_asc">Tồn kho xuất tăng dần</option>
+                                    <option value="shortage_desc">Thiếu hụt nhiều nhất</option>
+                                    <option value="title_asc">Tên sách A → Z</option>
+                                    <option value="title_desc">Tên sách Z → A</option>
+                                </select>
+                            </div>
+
+                            <div class="bs-tg-field bs-tg-field-num">
+                                <label for="tg-threshold" class="bs-tg-label">Ngưỡng sắp hết</label>
+                                <input id="tg-threshold" type="number" min="1" max="1000" value="5" class="bs-tg-input" data-tg-threshold>
+                            </div>
+
+                            <div class="bs-tg-field bs-tg-field-num">
+                                <label for="tg-target" class="bs-tg-label">Mục tiêu tồn kho</label>
+                                <input id="tg-target" type="number" min="1" max="10000" value="10" class="bs-tg-input" data-tg-target>
+                            </div>
+                        </div>
+
+                        <div class="bs-tg-meta-bar">
+                            <span data-tg-status aria-live="polite">
+                                Đang hiển thị {{ number_format((int) ($ssrGridMeta['total'] ?? 0), 0, ',', '.') }} phiên bản sách in.
+                            </span>
+                            <span>
+                                Công thức gợi ý: min(Tồn kho xuất, max(0, Mục tiêu − Tồn kho nhận − Hàng đang nhập về))
+                            </span>
+                        </div>
+                    </div>
+
+                    <div data-tg-container>
+                        @if (empty($ssrGridItems))
+                            <div class="p-6 rounded-xl border border-[#E5E5EA] bg-white text-center text-sm text-[#6E6E73]">
+                                Chưa có phiên bản sách in nào trong danh mục.
+                            </div>
+                        @else
+                            <div class="bs-tg-grid">
+                                @foreach ($ssrGridItems as $item)
+                                    <article class="bs-tg-card">
+                                        <div class="bs-tg-card-head">
+                                            <div class="bs-tg-cover">
+                                                @if (! empty($item['cover_url']))
+                                                    <img src="{{ $item['cover_url'] }}" alt="Ảnh bìa {{ $item['title'] }}" loading="lazy">
+                                                @else
+                                                    <span aria-hidden="true">{{ mb_strtoupper(mb_substr($item['title'], 0, 2)) }}</span>
+                                                @endif
+                                            </div>
+                                            <div class="bs-tg-info">
+                                                <h4 class="bs-tg-title">{{ $item['title'] }}</h4>
+                                                <span class="bs-tg-sub">{{ $item['edition_label'] }} · SKU: {{ $item['sku'] }}</span>
+                                                <span class="bs-tg-badge {{ $item['dest_status'] === 'out_of_stock' ? 'bs-tg-badge-out' : ($item['dest_status'] === 'low_stock' ? 'bs-tg-badge-low' : 'bs-tg-badge-ok') }}">
+                                                    {{ $item['dest_status_label'] }} ({{ number_format((int) $item['dest_available'], 0, ',', '.') }} cuốn)
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div class="bs-tg-metrics">
+                                            <div class="bs-tg-metric">
+                                                <span class="bs-tg-metric-label">Kho xuất khả dụng</span>
+                                                <span class="bs-tg-metric-value text-[#1E4D3B]">
+                                                    Tồn khả dụng: {{ number_format((int) $item['source_available'], 0, ',', '.') }} cuốn
+                                                </span>
+                                            </div>
+                                            <div class="bs-tg-metric">
+                                                <span class="bs-tg-metric-label">Đang nhập về</span>
+                                                <span class="bs-tg-metric-value">{{ number_format((int) $item['committed_incoming'], 0, ',', '.') }} cuốn</span>
+                                            </div>
+                                        </div>
+                                    </article>
+                                @endforeach
+                            </div>
+                        @endif
+                    </div>
+
+                    <div class="bs-tg-pagination" data-tg-pagination></div>
+                </div>
+
+                {{-- ==================== PHẦN 3. DANH SÁCH SÁCH ĐÃ CHỌN ==================== --}}
                 <div class="flex flex-col gap-3 min-w-0 border-t border-[#E5E5EA] pt-5">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <h3 class="text-sm font-semibold text-[#1D1D1F]">
-                                3. Danh sách phiên bản sách in điều chuyển <span class="text-[#D70015]">*</span>
+                                3. Danh sách sách đã chọn điều chuyển <span class="text-[#D70015]">*</span>
                             </h3>
                             <p class="text-xs text-[#6E6E73] mt-0.5 break-words">
-                                Tồn khả dụng được tính tại kho xuất đang chọn (đã trừ phần giữ chỗ đơn hàng và hàng đang vận chuyển).
+                                Danh sách được giữ nguyên khi tìm kiếm, lọc hoặc chuyển trang. Chọn từ lưới trên để thêm dòng sách.
                             </p>
                         </div>
 
-                        <x-admin.button type="button" variant="secondary" size="sm" data-transfer-add-row>
-                            + Thêm dòng sách
+                        <x-admin.button type="button" variant="danger-soft" size="sm" data-tg-clear-all :disabled="empty($initialSelectedItems)">
+                            Xóa tất cả
                         </x-admin.button>
                     </div>
 
@@ -357,231 +455,84 @@
                         </div>
                     @endif
 
-                    <div class="flex flex-col gap-3" data-transfer-rows>
-                        @foreach ($initialRows as $rowIndex => $row)
-                            @php
-                                $selectedEdId = (string) ($row['book_edition_id'] ?? '');
-                                $selectedEdMeta = $selectedEdId !== '' ? $editionsById->get($selectedEdId) : null;
-                                $rowQty = max(1, (int) ($row['quantity'] ?? 1));
-                                $initialAvail = ($selectedEdId !== '' && $initialEffectiveSourceId !== '')
-                                    ? (int) ($branchStockMap[(int) $initialEffectiveSourceId][(int) $selectedEdId] ?? 0)
-                                    : null;
-                            @endphp
-                            <div class="bs-line-editor-row flex flex-col gap-3 min-w-0" data-transfer-row>
-                                <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                                    <div class="lg:col-span-7 flex items-start gap-3 min-w-0">
-                                        <div class="mt-5 shrink-0" data-row-cover>
-                                            @if ($selectedEdMeta && ! empty($selectedEdMeta['cover_url']))
-                                                <div class="bs-ad-book-thumb">
-                                                    <img src="{{ $selectedEdMeta['cover_url'] }}" alt="{{ $selectedEdMeta['title'] }}">
-                                                </div>
-                                            @else
-                                                <div class="bs-ad-book-thumb-placeholder" aria-hidden="true">
-                                                    {{ mb_strtoupper(mb_substr($selectedEdMeta['title'] ?? 'BK', 0, 2)) }}
-                                                </div>
-                                            @endif
-                                        </div>
+                    <div class="bs-tg-selected-panel" data-tg-selected-list>
+                        @if (empty($initialSelectedItems))
+                            <p class="text-sm text-[#6E6E73]">
+                                Chưa có phiên bản sách nào được chọn. Hãy chọn từ lưới tồn kho ở trên để thêm dòng sách điều chuyển.
+                            </p>
+                        @endif
+                    </div>
 
-                                        <div class="flex-1 flex flex-col gap-1.5 min-w-0">
-                                            <label for="transfer-edition-{{ $rowIndex }}" class="text-xs font-medium text-[#6E6E73]" data-row-edition-label>
-                                                Phiên bản sách in (Tên sách, phiên bản, SKU) <span class="text-[#D70015]">*</span>
-                                            </label>
-                                            <select
-                                                id="transfer-edition-{{ $rowIndex }}"
-                                                name="items[{{ $rowIndex }}][book_edition_id]"
-                                                required
-                                                data-row-edition
-                                                class="bs-ad-select"
-                                            >
-                                                <option value="">-- Chọn phiên bản sách in --</option>
-                                                @foreach ($editionCatalog as $ed)
-                                                    <option value="{{ $ed['id'] }}" @selected($selectedEdId === (string) $ed['id'])>
-                                                        {{ $formatEditionOptionLabel($ed) }}
-                                                    </option>
-                                                @endforeach
-                                            </select>
-
-                                            <div class="flex flex-wrap items-center gap-2 pt-0.5" data-row-stock-wrap>
-                                                @if ($initialAvail !== null)
-                                                    <span
-                                                        class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold {{ ($initialAvail <= 0 || $rowQty > $initialAvail) ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' : 'bg-[#EDF6F1] text-[#1E4D3B] border border-[#C6DFD1]' }}"
-                                                        data-row-stock
-                                                    >
-                                                        {{ number_format($initialAvail, 0, ',', '.') }} cuốn khả dụng tại kho xuất
-                                                    </span>
-                                                @else
-                                                    <span class="text-xs text-[#6E6E73]" data-row-stock>
-                                                        {{ $selectedEdId !== '' ? 'Chọn kho xuất để xem tồn khả dụng' : 'Chọn phiên bản sách để kiểm tra tồn khả dụng' }}
-                                                    </span>
-                                                @endif
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div class="lg:col-span-3 flex flex-col gap-1.5 min-w-0">
-                                        <label for="transfer-qty-{{ $rowIndex }}" class="text-xs font-medium text-[#6E6E73]" data-row-qty-label>
-                                            Số lượng điều chuyển <span class="text-[#D70015]">*</span>
-                                        </label>
-                                        <input
-                                            type="number"
-                                            id="transfer-qty-{{ $rowIndex }}"
-                                            name="items[{{ $rowIndex }}][quantity]"
-                                            value="{{ $rowQty }}"
-                                            min="1"
-                                            max="100000"
-                                            step="1"
-                                            required
-                                            data-row-qty
-                                            class="bs-ad-input"
-                                        >
-                                    </div>
-
-                                    <div class="lg:col-span-2 flex flex-col justify-end lg:pt-5 min-w-0">
-                                        <x-admin.button
-                                            type="button"
-                                            variant="danger-soft"
-                                            size="sm"
-                                            class="w-full"
-                                            data-row-remove
-                                            :disabled="count($initialRows) <= 1"
-                                        >
-                                            Xóa dòng
-                                        </x-admin.button>
-                                    </div>
-                                </div>
-
-                                <div class="flex flex-col gap-1 text-xs font-medium text-[#B91C1C] bs-hidden" role="alert" data-row-errors>
-                                    <span class="bs-hidden" data-row-dup-error>
-                                        Phiên bản sách này đang bị chọn trùng với dòng khác. Vui lòng gộp số lượng vào một dòng duy nhất.
-                                    </span>
-                                    <span class="bs-hidden" data-row-stock-error></span>
-                                </div>
-                            </div>
+                    <div data-tg-selected-inputs>
+                        @foreach ($initialSelectedItems as $idx => $selItem)
+                            <input type="hidden" name="items[{{ $idx }}][book_edition_id]" value="{{ (int) $selItem['book_edition_id'] }}">
+                            <input type="hidden" name="items[{{ $idx }}][quantity]" value="{{ (int) $selItem['quantity'] }}">
                         @endforeach
                     </div>
 
-                    <template id="transfer-item-row-template">
-                        <div class="bs-line-editor-row flex flex-col gap-3 min-w-0" data-transfer-row>
-                            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                                <div class="lg:col-span-7 flex items-start gap-3 min-w-0">
-                                    <div class="mt-5 shrink-0" data-row-cover>
-                                        <div class="bs-ad-book-thumb-placeholder" aria-hidden="true">BK</div>
-                                    </div>
-
-                                    <div class="flex-1 flex flex-col gap-1.5 min-w-0">
-                                        <label for="transfer-edition-__INDEX__" class="text-xs font-medium text-[#6E6E73]" data-row-edition-label>
-                                            Phiên bản sách in (Tên sách, phiên bản, SKU) <span class="text-[#D70015]">*</span>
-                                        </label>
-                                        <select
-                                            id="transfer-edition-__INDEX__"
-                                            name="items[__INDEX__][book_edition_id]"
-                                            required
-                                            data-row-edition
-                                            class="bs-ad-select"
-                                        >
-                                            <option value="">-- Chọn phiên bản sách in --</option>
-                                            @foreach ($editionCatalog as $ed)
-                                                <option value="{{ $ed['id'] }}">
-                                                    {{ $formatEditionOptionLabel($ed) }}
-                                                </option>
-                                            @endforeach
-                                        </select>
-
-                                        <div class="flex flex-wrap items-center gap-2 pt-0.5" data-row-stock-wrap>
-                                            <span class="text-xs text-[#6E6E73]" data-row-stock>
-                                                Chọn phiên bản sách để kiểm tra tồn khả dụng
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="lg:col-span-3 flex flex-col gap-1.5 min-w-0">
-                                    <label for="transfer-qty-__INDEX__" class="text-xs font-medium text-[#6E6E73]" data-row-qty-label>
-                                        Số lượng điều chuyển <span class="text-[#D70015]">*</span>
-                                    </label>
-                                    <input
-                                        type="number"
-                                        id="transfer-qty-__INDEX__"
-                                        name="items[__INDEX__][quantity]"
-                                        value="1"
-                                        min="1"
-                                        max="100000"
-                                        step="1"
-                                        required
-                                        data-row-qty
-                                        class="bs-ad-input"
-                                    >
-                                </div>
-
-                                <div class="lg:col-span-2 flex flex-col justify-end lg:pt-5 min-w-0">
-                                    <x-admin.button
-                                        type="button"
-                                        variant="danger-soft"
-                                        size="sm"
-                                        class="w-full"
-                                        data-row-remove
-                                    >
-                                        Xóa dòng
-                                    </x-admin.button>
-                                </div>
+                    @if (empty($initialSelectedItems))
+                        <noscript>
+                            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] flex flex-col gap-2">
+                                <span class="text-xs font-medium text-[#6E6E73]">Chế độ không có JavaScript — Thêm dòng sách thủ công:</span>
+                                <select name="items[0][book_edition_id]" class="bs-ad-select">
+                                    <option value="">-- Chọn phiên bản sách in --</option>
+                                    @foreach ($editionCatalog as $ed)
+                                        <option value="{{ $ed['id'] }}">{{ $ed['title'] }} — {{ $ed['edition_label'] }} (SKU: {{ $ed['sku'] }})</option>
+                                    @endforeach
+                                </select>
+                                <input type="number" name="items[0][quantity]" value="1" min="1" max="100000" class="bs-ad-input">
                             </div>
-
-                            <div class="flex flex-col gap-1 text-xs font-medium text-[#B91C1C] bs-hidden" role="alert" data-row-errors>
-                                <span class="bs-hidden" data-row-dup-error>
-                                    Phiên bản sách này đang bị chọn trùng với dòng khác. Vui lòng gộp số lượng vào một dòng duy nhất.
-                                </span>
-                                <span class="bs-hidden" data-row-stock-error></span>
-                            </div>
-                        </div>
-                    </template>
+                        </noscript>
+                    @endif
                 </div>
 
-                {{-- Ghi chú điều chuyển --}}
-                <div class="flex flex-col gap-1.5 min-w-0 border-t border-[#E5E5EA] pt-5">
-                    <label for="transfer-notes" class="text-sm font-medium text-[#1C1C1E]">Ghi chú điều chuyển</label>
-                    <textarea
-                        id="transfer-notes"
-                        name="notes"
-                        rows="2"
-                        maxlength="1000"
-                        placeholder="Lý do điều chuyển, cân đối tồn kho hoặc hướng dẫn đóng gói..."
-                        class="bs-ad-textarea"
-                    >{{ old('notes') }}</textarea>
-                    @error('notes')
-                        <p class="text-sm text-[#D70015] break-words" role="alert">{{ $message }}</p>
-                    @enderror
-                </div>
+                {{-- ==================== PHẦN 4. RÀ SOÁT VÀ XÁC NHẬN LẬP PHIẾU ==================== --}}
+                <div class="flex flex-col gap-3 min-w-0 border-t border-[#E5E5EA] pt-5">
+                    <h3 class="text-sm font-semibold text-[#1D1D1F]">
+                        4. Rà soát và xác nhận lập phiếu
+                    </h3>
 
-                {{-- Thanh tóm tắt và nút gửi --}}
-                <div class="bs-line-editor-summary">
-                    <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#1D1D1F] min-w-0">
-                        <div>
-                            Đầu sách: <strong data-transfer-distinct-count>0</strong> phiên bản
-                        </div>
-                        <div>
-                            Tổng số lượng: <strong data-transfer-total-units>1</strong> cuốn
-                        </div>
-                        <div class="break-words">
-                            <span class="inline-flex items-center font-medium text-[#B45309]" data-transfer-validity-status>
-                                Vui lòng chọn đầy đủ tuyến kho và phiên bản sách hợp lệ
-                            </span>
-                        </div>
+                    <div class="flex flex-col gap-1.5 min-w-0">
+                        <label for="transfer-notes" class="text-sm font-medium text-[#1C1C1E]">Ghi chú điều chuyển</label>
+                        <textarea
+                            id="transfer-notes"
+                            name="notes"
+                            rows="2"
+                            maxlength="1000"
+                            placeholder="Lý do điều chuyển, cân đối tồn kho hoặc hướng dẫn đóng gói..."
+                            class="bs-ad-textarea"
+                        >{{ old('notes') }}</textarea>
+                        @error('notes')
+                            <p class="text-sm text-[#D70015] break-words" role="alert">{{ $message }}</p>
+                        @enderror
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-3">
-                        <x-admin.button variant="secondary" :href="route('admin.transfers.index')">
-                            Hủy bỏ
-                        </x-admin.button>
+                    <div class="bs-line-editor-summary">
+                        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#1D1D1F] min-w-0">
+                            <div>
+                                Đầu sách đã chọn: <strong data-transfer-distinct-count>{{ count($initialSelectedItems) }}</strong> phiên bản
+                            </div>
+                            <div>
+                                Tổng số lượng: <strong data-transfer-total-units>{{ $initialTotalUnits }}</strong> cuốn
+                            </div>
+                            <div class="break-words">
+                                <span class="inline-flex items-center font-medium text-[#B45309]" data-transfer-validity-status>
+                                    Vui lòng chọn đầy đủ tuyến kho và phiên bản sách hợp lệ
+                                </span>
+                            </div>
+                        </div>
 
-                        <x-admin.button
-                            type="submit"
-                            variant="primary"
-                            data-transfer-submit
-                        >
-                            <span data-transfer-submit-label>
-                                {{ $isTwoLeg ? 'Tạo chuỗi 2 chặng qua Kho trung tâm' : 'Tạo phiếu điều chuyển 1 chặng' }}
-                            </span>
-                        </x-admin.button>
+                        <div class="flex flex-wrap items-center gap-3">
+                            <x-admin.button variant="secondary" :href="route('admin.transfers.index')">
+                                Hủy bỏ
+                            </x-admin.button>
+
+                            <x-admin.button type="submit" variant="primary" data-transfer-submit>
+                                <span data-transfer-submit-label>
+                                    {{ $isTwoLeg ? 'Tạo chuỗi 2 chặng qua Kho trung tâm' : 'Tạo phiếu điều chuyển 1 chặng' }}
+                                </span>
+                            </x-admin.button>
+                        </div>
                     </div>
                 </div>
             </form>

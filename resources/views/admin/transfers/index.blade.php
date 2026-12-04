@@ -19,8 +19,10 @@
     >
         <x-slot:breadcrumb>
             <nav class="bs-ad-breadcrumb" aria-label="Đường dẫn điều hướng">
-                <a href="{{ route('admin.dashboard') }}">Tổng quan quản trị</a>
-                <span aria-hidden="true">/</span>
+                @if (auth()->user() && app(\App\Services\Authorization\AuthorizationService::class)->isEffectiveSuperAdmin(auth()->user()))
+                    <a href="{{ route('admin.dashboard') }}">Tổng quan quản trị</a>
+                    <span aria-hidden="true">/</span>
+                @endif
                 <a href="{{ route('admin.inventory.index') }}">Quản lý kho hàng</a>
                 <span aria-hidden="true">/</span>
                 <span aria-current="page">Điều chuyển nội bộ</span>

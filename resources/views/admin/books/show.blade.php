@@ -57,14 +57,23 @@
             || (($book->import_metadata['preview_type'] ?? null) === 'original_book_introduction_pdf')
         );
 
+    $isPriceUpdateSubmission = old('_price_update_form') === '1';
     $editionErrorFields = [
         'format', 'edition_label', 'sku', 'isbn', 'price_vnd', 'compare_at_price_vnd',
         'page_count', 'weight_grams', 'dimensions', 'cover_type', 'ebook_file_format',
         'preview_file', 'full_content_file', 'status',
     ];
-    $hasEditionValidationErrors = $errors->hasAny($editionErrorFields) && ! $errors->has('status')
-        || ($errors->hasAny(['format', 'edition_label', 'sku', 'price_vnd']));
+    $hasEditionValidationErrors = ! $isPriceUpdateSubmission && (
+        ($errors->hasAny($editionErrorFields) && ! $errors->has('status'))
+        || $errors->hasAny(['format', 'edition_label', 'sku', 'price_vnd'])
+    );
     $editionModalOpen = $editingEdition !== null || $hasEditionValidationErrors;
+    $resolvedCommercialEditionId = $isPriceUpdateSubmission && old('_price_update_edition_id')
+        ? (int) old('_price_update_edition_id')
+        : ($activeCommercialEditionId ?? ($book->editions->first()?->id ?? null));
+    $resolvedCommercialTab = $isPriceUpdateSubmission
+        ? 'pricing'
+        : ($activeCommercialTab ?? 'overview');
 @endphp
 
 @section('content')
@@ -88,6 +97,14 @@
             @if ($book->status === \App\Enums\BookStatus::Published)
                 <x-admin.button variant="secondary" :href="route('storefront.books.show', $book)" target="_blank">
                     Xem trên cửa hàng
+                </x-admin.button>
+            @endif
+            @if ($book->editions->isNotEmpty())
+                <x-admin.button
+                    variant="secondary"
+                    :href="route('admin.books.show', ['book' => $book, 'tab' => 'pricing']) . '#commercial-pricing-section'"
+                >
+                    Định giá
                 </x-admin.button>
             @endif
             @if ($canUpdateBook)
@@ -524,6 +541,13 @@
                                             <x-admin.button
                                                 variant="secondary"
                                                 size="sm"
+                                                :href="route('admin.books.show', ['book' => $book, 'tab' => 'pricing', 'edition' => $edition->id]) . '#commercial-pricing-section'"
+                                            >
+                                                Định giá
+                                            </x-admin.button>
+                                            <x-admin.button
+                                                variant="secondary"
+                                                size="sm"
                                                 :href="route('admin.books.show', ['book' => $book, 'edit_edition' => $edition->id])"
                                             >
                                                 Sửa
@@ -596,6 +620,9 @@
                                                             Lịch sử kho
                                                         </x-admin.button>
                                                     @endif
+                                                    <x-admin.button variant="secondary" size="sm" :href="route('admin.books.show', ['book' => $book, 'tab' => 'pricing', 'edition' => $edition->id]) . '#commercial-pricing-section'">
+                                                        Định giá
+                                                    </x-admin.button>
                                                     <x-admin.button variant="secondary" size="sm" :href="route('admin.books.show', ['book' => $book, 'edit_edition' => $edition->id])">
                                                         Sửa
                                                     </x-admin.button>
@@ -627,6 +654,516 @@
             </section>
         </div>
     </div>
+
+    {{-- ==================== 3.5. PHÂN TÍCH THƯƠNG MẠI, TỒN KHO, BÁO GIÁ & ĐỊNH GIÁ THEO PHIÊN BẢN ==================== --}}
+    @if ($book->editions->isNotEmpty() && isset($editionCommercialData))
+        @php
+            $commercialTabs = [
+                'overview' => 'Tổng quan',
+                'stock' => 'Tồn kho theo địa điểm',
+                'suppliers' => 'Nhà cung cấp và báo giá',
+                'fifo' => 'Lô FIFO',
+                'pricing' => 'Phân tích giá bán',
+                'performance' => 'Hiệu quả kinh doanh',
+            ];
+        @endphp
+        <x-admin.content-card title="Phân tích thương mại và định giá theo phiên bản" heading-id="book-commercial-heading">
+            <div
+                id="commercial-pricing-section"
+                class="bs-ad-card-body bs-pp-commercial-section"
+                data-book-commercial-analysis
+                data-active-edition="{{ $resolvedCommercialEditionId }}"
+                data-active-tab="{{ $resolvedCommercialTab }}"
+            >
+                <div class="bs-pp-commercial-head">
+                    <div>
+                        <p class="bs-ad-muted-meta">
+                            Mọi chỉ số tồn kho, báo giá nhà cung cấp, lô FIFO, giá bán đề xuất và hiệu quả kinh doanh được tính độc lập ở đúng cấp độ từng phiên bản sách.
+                        </p>
+                    </div>
+
+                    @if ($book->editions->count() > 1)
+                        <div class="bs-pp-edition-switcher" role="group" aria-label="Chọn phiên bản cần phân tích">
+                            @foreach ($book->editions as $ed)
+                                <button
+                                    type="button"
+                                    class="bs-pp-edition-pill{{ (int) $ed->id === (int) $resolvedCommercialEditionId ? ' is-active' : '' }}"
+                                    data-commercial-edition-btn="{{ $ed->id }}"
+                                    aria-pressed="{{ (int) $ed->id === (int) $resolvedCommercialEditionId ? 'true' : 'false' }}"
+                                >
+                                    {{ $ed->edition_label }} ({{ $ed->sku }})
+                                </button>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+
+                <div class="bs-pp-tabs" role="tablist" aria-label="Phân tích chi tiết phiên bản">
+                    @foreach ($commercialTabs as $tabKey => $tabLabel)
+                        <button
+                            type="button"
+                            role="tab"
+                            class="bs-pp-tab-btn{{ $resolvedCommercialTab === $tabKey ? ' is-active' : '' }}"
+                            data-commercial-tab-btn="{{ $tabKey }}"
+                            aria-selected="{{ $resolvedCommercialTab === $tabKey ? 'true' : 'false' }}"
+                            tabindex="{{ $resolvedCommercialTab === $tabKey ? '0' : '-1' }}"
+                        >
+                            {{ $tabLabel }}
+                        </button>
+                    @endforeach
+                </div>
+
+                @foreach ($book->editions as $edition)
+                    @php
+                        $edData = $editionCommercialData[$edition->id] ?? null;
+                        $pricing = $edData['pricing_analysis'] ?? [];
+                        $perf = $edData['commercial_performance'] ?? [];
+                        $stockByBranch = $edData['stock_by_branch'] ?? [];
+                        $supplierOffers = $edData['supplier_offers'] ?? collect();
+                        $offerHistories = $edData['offer_histories'] ?? collect();
+                        $fifoLots = $edData['fifo_lots'] ?? collect();
+                        $isCurrentEdition = (int) $edition->id === (int) $resolvedCommercialEditionId;
+                    @endphp
+                    <div
+                        class="bs-pp-edition-panel{{ $isCurrentEdition ? '' : ' bs-hidden' }}"
+                        data-commercial-edition-panel="{{ $edition->id }}"
+                    >
+                        {{-- TAB 1: TỔNG QUAN --}}
+                        <div
+                            role="tabpanel"
+                            class="{{ $resolvedCommercialTab === 'overview' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="overview"
+                        >
+                            <div class="bs-pp-kpi-grid">
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá bán lẻ hiện tại</span>
+                                    <span class="bs-pp-kpi-value is-accent">{{ $edition->formattedPrice() }}</span>
+                                    <span class="bs-pp-kpi-sub">{{ $edition->edition_label }} · {{ $edition->format->label() }}</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá vốn bình quân gia quyền</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['weighted_avg_known_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['weighted_avg_known_cost_vnd']) : 'Chưa có dữ liệu' }}
+                                    </span>
+                                    <span class="bs-pp-kpi-sub">
+                                        Tính trên {{ number_format((int) ($pricing['known_cost_remaining_units'] ?? 0), 0, ',', '.') }} cuốn đã biết giá vốn
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Báo giá NCC tốt nhất</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['best_supplier_quote_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['best_supplier_quote_vnd']) : 'Chưa có báo giá' }}
+                                    </span>
+                                    <span class="bs-pp-kpi-sub">
+                                        {{ $pricing['best_supplier_quote_supplier_name'] ?? 'Chưa có nhà cung cấp hoạt động báo giá' }}
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Tổng tồn còn lại (Lô FIFO)</span>
+                                    <span class="bs-pp-kpi-value">{{ number_format((int) ($pricing['total_remaining_units'] ?? 0), 0, ',', '.') }} cuốn</span>
+                                    <span class="bs-pp-kpi-sub">
+                                        Chưa rõ giá vốn: {{ number_format((int) ($pricing['unknown_cost_remaining_units'] ?? 0), 0, ',', '.') }} cuốn
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Doanh thu ghi nhận</span>
+                                    <span class="bs-pp-kpi-value">{{ \App\Support\Formatters::formatVnd((int) ($perf['gross_revenue_vnd'] ?? 0)) }}</span>
+                                    <span class="bs-pp-kpi-sub">
+                                        {{ number_format((int) ($perf['units_sold'] ?? 0), 0, ',', '.') }} cuốn / {{ number_format((int) ($perf['order_count'] ?? 0), 0, ',', '.') }} đơn
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- TAB 2: TỒN KHO THEO ĐỊA ĐIỂM --}}
+                        <div
+                            role="tabpanel"
+                            class="{{ $resolvedCommercialTab === 'stock' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="stock"
+                        >
+                            @if ($stockByBranch === [])
+                                <x-admin.empty-state
+                                    title="Chưa có tồn kho theo địa điểm"
+                                    description="Phiên bản này hiện chưa có lô tồn kho còn lại tại Kho trung tâm hoặc các chi nhánh."
+                                />
+                            @else
+                                <x-admin.data-table caption="Phân bổ tồn kho phiên bản theo kho và chi nhánh">
+                                    <x-slot:head>
+                                        <tr>
+                                            <th>KHO / CHI NHÁNH</th>
+                                            <th>MÃ ĐỊA ĐIỂM</th>
+                                            <th>TỒN THỰC TẾ</th>
+                                            <th>ĐANG GIỮ CHỖ</th>
+                                            <th>TỒN KHẢ DỤNG</th>
+                                            <th>SỐ LÔ CÒN TỒN</th>
+                                        </tr>
+                                    </x-slot:head>
+                                    @foreach ($stockByBranch as $branchStock)
+                                        <tr>
+                                            <td class="font-medium text-[#1D1D1F]">{{ $branchStock['branch_name'] }}</td>
+                                            <td>{{ $branchStock['branch_code'] }}</td>
+                                            <td>{{ number_format((int) $branchStock['remaining_quantity'], 0, ',', '.') }}</td>
+                                            <td>{{ number_format((int) $branchStock['reserved_quantity'], 0, ',', '.') }}</td>
+                                            <td class="font-semibold text-[#1E4D3B]">{{ number_format((int) $branchStock['available_quantity'], 0, ',', '.') }}</td>
+                                            <td>{{ number_format((int) $branchStock['lot_count'], 0, ',', '.') }}</td>
+                                        </tr>
+                                    @endforeach
+                                </x-admin.data-table>
+                            @endif
+                        </div>
+
+                        {{-- TAB 3: NHÀ CUNG CẤP VÀ BÁO GIÁ --}}
+                        <div
+                            role="tabpanel"
+                            class="bs-ad-form-stack {{ $resolvedCommercialTab === 'suppliers' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="suppliers"
+                        >
+                            @if ($supplierOffers->isEmpty())
+                                <x-admin.empty-state
+                                    title="Chưa có báo giá nhà cung cấp"
+                                    description="Chưa có nhà cung cấp nào ghi nhận báo giá cho phiên bản này."
+                                />
+                            @else
+                                <x-admin.data-table caption="Báo giá hiện hành theo nhà cung cấp">
+                                    <x-slot:head>
+                                        <tr>
+                                            <th>NHÀ CUNG CẤP</th>
+                                            <th>ĐƠN GIÁ BÁO GIÁ</th>
+                                            <th>SỐ LƯỢNG KHAI BÁO</th>
+                                            <th>GIAO HÀNG DỰ KIẾN</th>
+                                            <th>TRẠNG THÁI</th>
+                                            <th>CẬP NHẬT LẦN CUỐI</th>
+                                        </tr>
+                                    </x-slot:head>
+                                    @foreach ($supplierOffers as $offer)
+                                        <tr>
+                                            <td>
+                                                <div class="bs-ad-branch-cell">
+                                                    <span class="bs-ad-user-name">{{ $offer->supplier?->name ?? 'Nhà cung cấp' }}</span>
+                                                    <span class="bs-ad-muted-meta">{{ $offer->supplier?->code ?? '—' }}</span>
+                                                </div>
+                                            </td>
+                                            <td class="font-semibold text-[#1E4D3B]">{{ $offer->formattedQuotedCost() }}</td>
+                                            <td>{{ (int) $offer->declared_available_qty > 0 ? number_format((int) $offer->declared_available_qty, 0, ',', '.') . ' cuốn' : 'Chưa khai báo' }}</td>
+                                            <td>{{ $offer->lead_time_days !== null ? $offer->lead_time_days . ' ngày' : 'Chưa khai báo' }}</td>
+                                            <td>
+                                                <x-admin.status-badge :variant="$offer->is_active ? 'success' : 'neutral'">
+                                                    {{ $offer->is_active ? 'Đang áp dụng' : 'Tạm ngưng' }}
+                                                </x-admin.status-badge>
+                                            </td>
+                                            <td>{{ $offer->last_quoted_at ? \App\Support\Formatters::formatDateTime($offer->last_quoted_at) : '—' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </x-admin.data-table>
+                            @endif
+
+                            @if ($offerHistories->isNotEmpty())
+                                <div class="pt-2">
+                                    <h3 class="bs-pp-panel-title mb-2">Lịch sử biến động báo giá (20 bản ghi gần nhất)</h3>
+                                    <x-admin.data-table caption="Lịch sử báo giá nhà cung cấp">
+                                        <x-slot:head>
+                                            <tr>
+                                                <th>THỜI ĐIỂM</th>
+                                                <th>NHÀ CUNG CẤP</th>
+                                                <th>ĐƠN GIÁ NHẬP</th>
+                                                <th>NGUỒN GHI NHẬN</th>
+                                                <th>NGƯỜI GHI NHẬN</th>
+                                            </tr>
+                                        </x-slot:head>
+                                        @foreach ($offerHistories as $history)
+                                            <tr>
+                                                <td>{{ $history->effective_at ? \App\Support\Formatters::formatDateTime($history->effective_at) : '—' }}</td>
+                                                <td>{{ $history->supplier?->name ?? '—' }}</td>
+                                                <td class="font-medium">{{ $history->formattedUnitCost() }}</td>
+                                                <td>
+                                                    <x-admin.status-badge :variant="$history->source_type === \App\Models\SupplierOfferHistory::SOURCE_SUPPLIER_CONFIRMED ? 'success' : 'neutral'">
+                                                        {{ $history->sourceLabel() }}
+                                                    </x-admin.status-badge>
+                                                </td>
+                                                <td>{{ $history->recordedBy?->name ?? 'Hệ thống' }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </x-admin.data-table>
+                                </div>
+                            @endif
+                        </div>
+
+                        {{-- TAB 4: LÔ FIFO --}}
+                        <div
+                            role="tabpanel"
+                            class="{{ $resolvedCommercialTab === 'fifo' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="fifo"
+                        >
+                            @if ($fifoLots->isEmpty())
+                                <x-admin.empty-state
+                                    title="Chưa có lô tồn kho FIFO"
+                                    description="Lô tồn kho FIFO sẽ được khởi tạo tự động khi nhập hàng từ đơn đặt mua hoặc nhập kho."
+                                />
+                            @else
+                                <x-admin.data-table caption="Danh sách lô tồn kho FIFO của phiên bản">
+                                    <x-slot:head>
+                                        <tr>
+                                            <th>MÃ LÔ</th>
+                                            <th>KHO / CHI NHÁNH</th>
+                                            <th>NHÀ CUNG CẤP / PO</th>
+                                            <th>ĐƠN GIÁ VỐN</th>
+                                            <th>CÒN LẠI / BAN ĐẦU</th>
+                                            <th>NGÀY NHẬP</th>
+                                        </tr>
+                                    </x-slot:head>
+                                    @foreach ($fifoLots as $lot)
+                                        <tr>
+                                            <td class="font-medium text-[#1D1D1F]">{{ $lot->lot_code }}</td>
+                                            <td>{{ $lot->branch?->name ?? 'Chưa phân bổ' }}</td>
+                                            <td>
+                                                <div class="bs-ad-branch-cell">
+                                                    <span>{{ $lot->supplier?->name ?? 'Không qua NCC' }}</span>
+                                                    @if ($lot->purchaseOrder)
+                                                        <span class="bs-ad-muted-meta">{{ $lot->purchaseOrder->po_code }}</span>
+                                                    @endif
+                                                </div>
+                                            </td>
+                                            <td class="font-medium">{{ $lot->formattedUnitCost() }}</td>
+                                            <td>{{ number_format((int) $lot->remaining_quantity, 0, ',', '.') }} / {{ number_format((int) $lot->original_quantity, 0, ',', '.') }}</td>
+                                            <td>{{ $lot->acquired_at ? \App\Support\Formatters::formatDateTime($lot->acquired_at) : '—' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </x-admin.data-table>
+                            @endif
+                        </div>
+
+                        {{-- TAB 5: PHÂN TÍCH GIÁ BÁN & CẬP NHẬT GIÁ CÓ KIỂM TOÁN --}}
+                        <div
+                            role="tabpanel"
+                            class="bs-ad-form-stack {{ $resolvedCommercialTab === 'pricing' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="pricing"
+                        >
+                            <div class="bs-pp-kpi-grid">
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá bán lẻ hiện tại</span>
+                                    <span class="bs-pp-kpi-value is-accent">{{ \App\Support\Formatters::formatVnd((int) ($pricing['current_retail_price_vnd'] ?? $edition->price_vnd)) }}</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá nhập thực tế gần nhất</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['latest_acquisition_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['latest_acquisition_cost_vnd']) : 'Chưa có dữ liệu' }}
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá vốn bình quân gia quyền</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['weighted_avg_known_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['weighted_avg_known_cost_vnd']) : 'Chưa có dữ liệu' }}
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá vốn lô còn tồn cao nhất</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['highest_known_lot_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['highest_known_lot_cost_vnd']) : 'Chưa có dữ liệu' }}
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá vốn lô FIFO kế tiếp</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['next_fifo_lot_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['next_fifo_lot_cost_vnd']) : 'Chưa xác định' }}
+                                    </span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Báo giá NCC tốt nhất</span>
+                                    <span class="bs-pp-kpi-value">
+                                        {{ ($pricing['best_supplier_quote_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['best_supplier_quote_vnd']) : 'Chưa có báo giá' }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            @if (! empty($pricing['warnings']))
+                                <div class="bs-pp-inline-notice {{ ! empty($pricing['is_below_cost']) ? 'bs-pp-inline-notice-danger' : 'bs-pp-inline-notice-warning' }}" role="status">
+                                    @foreach ($pricing['warnings'] as $warningMsg)
+                                        <p class="m-0">{{ $warningMsg }}</p>
+                                    @endforeach
+                                </div>
+                            @endif
+
+                            <div class="bs-pp-pricing-layout">
+                                {{-- Máy tính đề xuất giá bán lẻ tương tác --}}
+                                <div class="bs-pp-panel-box" data-pricing-calculator>
+                                    <script type="application/json" data-pricing-config>@json($pricing)</script>
+                                    <h3 class="bs-pp-panel-title">Công cụ tính giá bán lẻ đề xuất</h3>
+                                    <p class="bs-pp-policy-note">
+                                        Công thức theo <strong>biên lợi nhuận gộp (gross margin)</strong>: Giá bán đề xuất = làm tròn lên(Giá vốn tham chiếu / (1 - Biên lợi nhuận gộp mục tiêu)), tách biệt với tỷ lệ cộng thêm (markup).
+                                    </p>
+
+                                    <x-admin.form-field label="Cơ sở giá vốn tham chiếu" for="pricing-basis-{{ $edition->id }}">
+                                        <select id="pricing-basis-{{ $edition->id }}" class="bs-ad-select" data-pricing-basis>
+                                            @foreach ($pricing['cost_bases'] ?? [] as $basisKey => $basisItem)
+                                                <option value="{{ $basisKey }}" @selected($basisKey === ($pricing['cost_basis'] ?? 'weighted_avg'))>
+                                                    {{ $basisItem['label'] }} ({{ $basisItem['formatted_cost'] }})
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </x-admin.form-field>
+
+                                    <x-admin.form-field label="Biên lợi nhuận gộp mục tiêu (%)" for="pricing-margin-{{ $edition->id }}">
+                                        <input
+                                            id="pricing-margin-{{ $edition->id }}"
+                                            type="number"
+                                            min="0"
+                                            max="94.5"
+                                            step="0.5"
+                                            value="{{ $pricing['target_margin_percent'] ?? 30 }}"
+                                            class="bs-ad-input"
+                                            data-pricing-margin
+                                        >
+                                    </x-admin.form-field>
+
+                                    <x-admin.form-field label="Làm tròn giá bán" for="pricing-rounding-{{ $edition->id }}">
+                                        <select id="pricing-rounding-{{ $edition->id }}" class="bs-ad-select" data-pricing-rounding>
+                                            <option value="1" selected>Không làm tròn thêm</option>
+                                            <option value="1000">Làm tròn lên hàng nghìn đồng (bội số 1.000 ₫)</option>
+                                            <option value="5000">Làm tròn lên bội số 5.000 đồng</option>
+                                            <option value="10000">Làm tròn lên hàng chục nghìn đồng (bội số 10.000 ₫)</option>
+                                        </select>
+                                    </x-admin.form-field>
+
+                                    <div class="bs-pp-calc-result">
+                                        <span class="bs-pp-kpi-label">Giá vốn tham chiếu đang chọn: <strong data-pricing-ref-cost>{{ ($pricing['reference_cost_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['reference_cost_vnd']) : 'Chưa có dữ liệu' }}</strong></span>
+                                        <span class="bs-pp-kpi-label">Giá bán lẻ đề xuất</span>
+                                        <span class="bs-pp-calc-suggested" data-pricing-suggested>
+                                            {{ ($pricing['suggested_retail_price_vnd'] ?? null) !== null ? \App\Support\Formatters::formatVnd((int) $pricing['suggested_retail_price_vnd']) : 'Chưa đủ dữ liệu giá vốn' }}
+                                        </span>
+                                        <span class="bs-pp-kpi-sub">Lãi gộp kỳ vọng: <strong data-pricing-expected-profit>—</strong></span>
+                                        <span class="bs-pp-kpi-sub">Biên lợi nhuận hiện tại theo giá đang bán: <strong data-pricing-current-margin>—</strong></span>
+                                    </div>
+
+                                    <div class="bs-pp-inline-notice bs-hidden" data-pricing-warning></div>
+
+                                    @if ($canUpdateBook)
+                                        <div>
+                                            <x-admin.button type="button" variant="secondary" size="sm" data-pricing-apply-btn>
+                                                Áp dụng vào ô giá bán mới
+                                            </x-admin.button>
+                                        </div>
+                                    @endif
+                                </div>
+
+                                {{-- Biểu mẫu cập nhật giá bán lẻ tường minh có kiểm toán --}}
+                                <div class="bs-pp-panel-box">
+                                    <h3 class="bs-pp-panel-title">Điều chỉnh giá bán lẻ có kiểm toán</h3>
+                                    <p class="bs-pp-policy-note">
+                                        Báo giá nhà cung cấp mới hoặc lô nhập kho FIFO mới <strong>không bao giờ tự động thay đổi</strong> giá bán lẻ. Việc cập nhật giá bán tại đây được ghi nhật ký kiểm toán đầy đủ và <strong>không ảnh hưởng</strong> đến đơn hàng hoặc hóa đơn lịch sử.
+                                    </p>
+
+                                    @if ($canUpdateBook)
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.books.editions.price.update', [$book, $edition]) }}"
+                                            class="bs-ad-form-stack"
+                                            data-confirm-state
+                                            data-confirm-title="Xác nhận điều chỉnh giá bán lẻ"
+                                            data-confirm-message="Bạn có chắc chắn muốn cập nhật giá bán lẻ cho phiên bản {{ $edition->edition_label }}? Thao tác sẽ ghi nhật ký kiểm toán và chỉ áp dụng cho đơn hàng mới, không sửa đổi đơn hàng hoặc hóa đơn cũ."
+                                            data-confirm-action="Xác nhận cập nhật giá"
+                                            data-confirm-variant="primary"
+                                            data-admin-form
+                                        >
+                                            @csrf
+                                            @method('PATCH')
+                                            <input type="hidden" name="_price_update_form" value="1">
+                                            <input type="hidden" name="_price_update_edition_id" value="{{ $edition->id }}">
+
+                                            <x-admin.form-field
+                                                label="Giá bán lẻ mới (VNĐ)"
+                                                for="audit-price-vnd-{{ $edition->id }}"
+                                                :required="true"
+                                                :error="$isPriceUpdateSubmission && (int) old('_price_update_edition_id') === (int) $edition->id ? $errors->first('price_vnd') : null"
+                                            >
+                                                <input
+                                                    id="audit-price-vnd-{{ $edition->id }}"
+                                                    name="price_vnd"
+                                                    type="number"
+                                                    min="0"
+                                                    max="1000000000"
+                                                    step="1"
+                                                    required
+                                                    value="{{ $isPriceUpdateSubmission && (int) old('_price_update_edition_id') === (int) $edition->id ? old('price_vnd') : $edition->price_vnd }}"
+                                                    class="bs-ad-input"
+                                                    data-price-update-input
+                                                >
+                                            </x-admin.form-field>
+
+                                            <x-admin.form-field
+                                                label="Lý do điều chỉnh giá bán"
+                                                for="audit-price-reason-{{ $edition->id }}"
+                                                :required="true"
+                                                :error="$isPriceUpdateSubmission && (int) old('_price_update_edition_id') === (int) $edition->id ? $errors->first('reason') : null"
+                                            >
+                                                <textarea
+                                                    id="audit-price-reason-{{ $edition->id }}"
+                                                    name="reason"
+                                                    rows="2"
+                                                    minlength="3"
+                                                    maxlength="500"
+                                                    required
+                                                    placeholder="Ví dụ: Điều chỉnh theo giá vốn bình quân lô nhập mới để duy trì biên lợi nhuận gộp 30%."
+                                                    class="bs-ad-textarea"
+                                                >{{ $isPriceUpdateSubmission && (int) old('_price_update_edition_id') === (int) $edition->id ? old('reason') : '' }}</textarea>
+                                            </x-admin.form-field>
+
+                                            <div>
+                                                <x-admin.button type="submit" variant="primary" size="sm">
+                                                    Cập nhật giá bán lẻ
+                                                </x-admin.button>
+                                            </div>
+                                        </form>
+                                    @else
+                                        <p class="bs-ad-muted-meta">Bạn chỉ có quyền xem phân tích giá bán, không có quyền thay đổi giá bán lẻ.</p>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- TAB 6: HIỆU QUẢ KINH DOANH --}}
+                        <div
+                            role="tabpanel"
+                            class="bs-ad-form-stack {{ $resolvedCommercialTab === 'performance' ? '' : 'bs-hidden' }}"
+                            data-commercial-tab-panel="performance"
+                        >
+                            <div class="bs-pp-kpi-grid">
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Số đơn hàng (không tính đơn hủy)</span>
+                                    <span class="bs-pp-kpi-value">{{ number_format((int) ($perf['order_count'] ?? 0), 0, ',', '.') }}</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Tổng số lượng đã bán</span>
+                                    <span class="bs-pp-kpi-value">{{ number_format((int) ($perf['units_sold'] ?? 0), 0, ',', '.') }} cuốn</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Doanh thu gộp thực tế</span>
+                                    <span class="bs-pp-kpi-value is-accent">{{ \App\Support\Formatters::formatVnd((int) ($perf['gross_revenue_vnd'] ?? 0)) }}</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Giá vốn FIFO đã phân bổ</span>
+                                    <span class="bs-pp-kpi-value">{{ \App\Support\Formatters::formatVnd((int) ($perf['allocated_cogs_vnd'] ?? 0)) }}</span>
+                                    <span class="bs-pp-kpi-sub">Trên {{ number_format((int) ($perf['known_cost_sold_units'] ?? 0), 0, ',', '.') }} cuốn đã biết giá vốn</span>
+                                </div>
+                                <div class="bs-pp-kpi-card">
+                                    <span class="bs-pp-kpi-label">Lợi nhuận gộp thực tế</span>
+                                    <span class="bs-pp-kpi-value">{{ \App\Support\Formatters::formatVnd((int) ($perf['realized_gross_profit_vnd'] ?? 0)) }}</span>
+                                    <span class="bs-pp-kpi-sub">
+                                        Biên LN gộp: {{ ($perf['realized_margin_percent'] ?? null) !== null ? number_format((float) $perf['realized_margin_percent'], 1, ',', '.') . '%' : '—' }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            @if ((int) ($perf['unknown_cost_sold_units'] ?? 0) > 0)
+                                <div class="bs-pp-inline-notice bs-pp-inline-notice-warning">
+                                    Lưu ý: Có {{ number_format((int) $perf['unknown_cost_sold_units'], 0, ',', '.') }} cuốn đã xuất bán từ lô chưa xác định giá vốn (tồn đầu kỳ chưa đối soát), vì vậy lợi nhuận gộp thực tế đang phản ánh phần đã xác định giá vốn.
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </x-admin.content-card>
+    @endif
 
     {{-- ==================== 4. CÁC KHỐI NỘI DUNG & THÔNG SỐ THU GỌN CÓ ĐIỀU KIỆN ==================== --}}
     @php

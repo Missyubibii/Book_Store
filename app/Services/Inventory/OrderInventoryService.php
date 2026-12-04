@@ -390,6 +390,9 @@ class OrderInventoryService
         ?string $notes = null,
         ?string $idempotencyKey = null,
         ?int $branchId = null,
+        string $sourceType = 'opening_balance',
+        ?int $unitCostVnd = null,
+        ?string $referenceCode = null,
     ): InventoryMovement {
         if ($quantity <= 0) {
             throw new DomainInvariantException(
@@ -434,7 +437,7 @@ class OrderInventoryService
 
         try {
             /** @var InventoryMovement $movement */
-            $movement = DB::transaction(function () use ($edition, $quantity, $actor, $cleanReason, $cleanNotes, $branchId): InventoryMovement {
+            $movement = DB::transaction(function () use ($edition, $quantity, $actor, $cleanReason, $cleanNotes, $branchId, $sourceType, $unitCostVnd, $referenceCode): InventoryMovement {
                 $freshEdition = $this->resolvePhysicalEdition($edition->id);
                 $currentStock = (int) $freshEdition->stock_quantity;
 
@@ -453,9 +456,12 @@ class OrderInventoryService
                 $now = now();
                 $createdLotId = null;
                 $targetBranchId = null;
+                $cleanSourceType = in_array($sourceType, ['opening_balance', 'gift'], true) ? $sourceType : 'opening_balance';
+                $cleanRefCode = $referenceCode !== null && trim($referenceCode) !== '' ? trim($referenceCode) : null;
+                $cleanUnitCost = $unitCostVnd !== null ? max(0, $unitCostVnd) : null;
 
                 if (Schema::hasTable('inventory_lots')) {
-                    $targetBranchId = $branchId ?? $this->warehouse()->findActiveCentralWarehouseId();
+                    $targetBranchId = $this->requireActiveBranchId($branchId, 'nhập kho bổ sung');
                     $hasLots = InventoryLot::query()->where('book_edition_id', $freshEdition->id)->exists();
 
                     if (! $hasLots && $currentStock > 0) {
@@ -467,7 +473,7 @@ class OrderInventoryService
                             'original_quantity' => $currentStock,
                             'remaining_quantity' => $currentStock,
                             'acquired_at' => $now->copy()->subSecond(),
-                            'notes' => 'Tự động kết chuyển tồn đầu kỳ trước khi ghi nhận lô nhập thủ công',
+                            'notes' => 'Tự động kết chuyển tồn đầu kỳ trước khi ghi nhận lô nhập bổ sung',
                         ]);
                     }
 
@@ -475,11 +481,14 @@ class OrderInventoryService
                         'book_edition_id' => $freshEdition->id,
                         'branch_id' => $targetBranchId,
                         'origin_type' => InventoryLotOrigin::ManualReceipt,
-                        'unit_cost_vnd' => null,
+                        'supplier_id' => null,
+                        'purchase_order_id' => null,
+                        'goods_receipt_id' => null,
+                        'unit_cost_vnd' => $cleanUnitCost,
                         'original_quantity' => $quantity,
                         'remaining_quantity' => $quantity,
                         'acquired_at' => $now,
-                        'notes' => $this->formatMovementReason($cleanReason, $cleanNotes),
+                        'notes' => $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode),
                     ]);
 
                     $createdLotId = (int) $newLot->id;
@@ -492,12 +501,12 @@ class OrderInventoryService
                         quantityDelta: $quantity,
                         stockBefore: $stockBefore,
                         stockAfter: $stockAfter,
-                        reason: $this->formatMovementReason($cleanReason, $cleanNotes),
+                        reason: $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode),
                         actorId: $actor?->id,
                         orderId: null,
                         branchId: $targetBranchId,
                         inventoryLotId: $createdLotId,
-                        referenceType: 'manual_receipt',
+                        referenceType: 'supplementary_'.$cleanSourceType,
                         referenceId: $createdLotId,
                         occurredAt: $now,
                     );
@@ -529,7 +538,7 @@ class OrderInventoryService
                         'quantity_delta' => $quantity,
                         'stock_before' => $stockBefore,
                         'stock_after' => $stockAfter,
-                        'reason' => $this->formatMovementReason($cleanReason, $cleanNotes),
+                        'reason' => $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode),
                         'occurred_at' => $now,
                     ]);
                 }
@@ -539,7 +548,15 @@ class OrderInventoryService
                     'delta' => $quantity,
                     'movement_type' => InventoryMovementType::ManualReceipt->value,
                     'sku' => $freshEdition->sku,
+                    'branch_id' => $targetBranchId,
+                    'source_type' => $cleanSourceType,
+                    'cost_mode' => $cleanUnitCost !== null ? 'known' : 'unknown',
+                    'unit_cost_vnd' => $cleanUnitCost,
+                    'inventory_lot_id' => $createdLotId,
                 ];
+                if ($cleanRefCode !== null) {
+                    $newValues['reference_code'] = $cleanRefCode;
+                }
                 if ($cleanNotes !== null) {
                     $newValues['notes'] = $cleanNotes;
                 }
@@ -589,6 +606,10 @@ class OrderInventoryService
         string $reason,
         ?string $notes = null,
         ?string $idempotencyKey = null,
+        ?int $branchId = null,
+        string $purpose = 'damaged',
+        ?string $recipient = null,
+        ?string $referenceCode = null,
     ): InventoryMovement {
         if ($quantity <= 0) {
             throw new DomainInvariantException(
@@ -633,27 +654,62 @@ class OrderInventoryService
 
         try {
             /** @var InventoryMovement $movement */
-            $movement = DB::transaction(function () use ($edition, $quantity, $actor, $cleanReason, $cleanNotes): InventoryMovement {
+            $movement = DB::transaction(function () use ($edition, $quantity, $actor, $cleanReason, $cleanNotes, $branchId, $purpose, $recipient, $referenceCode): InventoryMovement {
                 $freshEdition = $this->resolvePhysicalEdition($edition->id);
                 $now = now();
+                $cleanPurpose = in_array($purpose, ['damaged', 'gift', 'internal_use'], true) ? $purpose : 'damaged';
+                $cleanRecipient = $recipient !== null && trim($recipient) !== '' ? trim($recipient) : null;
+                $cleanRefCode = $referenceCode !== null && trim($referenceCode) !== '' ? trim($referenceCode) : null;
+                $sourceBranchId = null;
+                $consumedLots = [];
 
-                if (Schema::hasTable('inventory_lots') && InventoryLot::query()->where('book_edition_id', $freshEdition->id)->exists()) {
-                    $this->deductFifoFromEditionLots((int) $freshEdition->id, $quantity, $freshEdition->sku);
+                if (Schema::hasTable('inventory_lots')) {
+                    $sourceBranchId = $this->requireActiveBranchId($branchId, 'xuất kho khác');
+                    $consumedLots = $this->deductFifoFromEditionLots((int) $freshEdition->id, $quantity, $freshEdition->sku, $sourceBranchId);
                     $stockAfter = $this->warehouse()->syncEditionProjection((int) $freshEdition->id);
                     $stockBefore = $stockAfter + $quantity;
 
-                    $movement = $this->warehouse()->createInventoryMovementRecord(
+                    $runningStock = $stockBefore;
+                    $firstMovement = null;
+                    $structuredReason = $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode, $cleanRecipient);
+
+                    foreach ($consumedLots as $consumedLot) {
+                        $lotQty = (int) $consumedLot['quantity'];
+                        $lotBefore = $runningStock;
+                        $lotAfter = $runningStock - $lotQty;
+                        $runningStock = $lotAfter;
+
+                        $lotMovement = $this->warehouse()->createInventoryMovementRecord(
+                            editionId: (int) $freshEdition->id,
+                            movementType: InventoryMovementType::ManualIssue,
+                            quantityDelta: -$lotQty,
+                            stockBefore: $lotBefore,
+                            stockAfter: $lotAfter,
+                            reason: $structuredReason,
+                            actorId: $actor?->id,
+                            orderId: null,
+                            branchId: $sourceBranchId,
+                            inventoryLotId: (int) $consumedLot['lot_id'],
+                            referenceType: 'issue_'.$cleanPurpose,
+                            referenceId: (int) $consumedLot['lot_id'],
+                            occurredAt: $now,
+                        );
+
+                        $firstMovement ??= $lotMovement;
+                    }
+
+                    $movement = $firstMovement ?? $this->warehouse()->createInventoryMovementRecord(
                         editionId: (int) $freshEdition->id,
                         movementType: InventoryMovementType::ManualIssue,
                         quantityDelta: -$quantity,
                         stockBefore: $stockBefore,
                         stockAfter: $stockAfter,
-                        reason: $this->formatMovementReason($cleanReason, $cleanNotes),
+                        reason: $structuredReason,
                         actorId: $actor?->id,
                         orderId: null,
-                        branchId: null,
+                        branchId: $sourceBranchId,
                         inventoryLotId: null,
-                        referenceType: 'manual_issue',
+                        referenceType: 'issue_'.$cleanPurpose,
                         referenceId: null,
                         occurredAt: $now,
                     );
@@ -704,7 +760,25 @@ class OrderInventoryService
                     'delta' => -$quantity,
                     'movement_type' => InventoryMovementType::ManualIssue->value,
                     'sku' => $freshEdition->sku,
+                    'branch_id' => $sourceBranchId,
                 ];
+                if ($consumedLots !== []) {
+                    $newValues['consumed_lots'] = array_map(
+                        static fn (array $lot): array => [
+                            'lot_id' => (int) $lot['lot_id'],
+                            'lot_code' => (string) $lot['lot_code'],
+                            'quantity' => (int) $lot['quantity'],
+                            'unit_cost_vnd' => $lot['unit_cost_vnd'],
+                            'line_cost_vnd' => $lot['unit_cost_vnd'] !== null ? ((int) $lot['quantity'] * (int) $lot['unit_cost_vnd']) : null,
+                        ],
+                        $consumedLots,
+                    );
+                    $newValues['total_cost_vnd'] = array_reduce(
+                        $consumedLots,
+                        static fn (int $carry, array $lot): int => $carry + ($lot['unit_cost_vnd'] !== null ? ((int) $lot['quantity'] * (int) $lot['unit_cost_vnd']) : 0),
+                        0,
+                    );
+                }
                 if ($cleanNotes !== null) {
                     $newValues['notes'] = $cleanNotes;
                 }
@@ -757,6 +831,9 @@ class OrderInventoryService
         string $reason,
         ?string $notes = null,
         ?string $idempotencyKey = null,
+        ?int $branchId = null,
+        ?int $unitCostVnd = null,
+        ?string $referenceCode = null,
     ): ?InventoryMovement {
         if ($targetQuantity < 0) {
             throw new DomainInvariantException(
@@ -804,60 +881,123 @@ class OrderInventoryService
 
         try {
             /** @var InventoryMovement|null $movement */
-            $movement = DB::transaction(function () use ($edition, $targetQuantity, $actor, $cleanReason, $cleanNotes): ?InventoryMovement {
+            $movement = DB::transaction(function () use ($edition, $targetQuantity, $actor, $cleanReason, $cleanNotes, $branchId, $unitCostVnd, $referenceCode): ?InventoryMovement {
                 $freshEdition = $this->resolvePhysicalEdition($edition->id);
-                $before = (int) $freshEdition->stock_quantity;
-
-                if ($targetQuantity === $before) {
-                    return null;
-                }
-
-                $delta = $targetQuantity - $before;
                 $now = now();
+                $cleanRefCode = $referenceCode !== null && trim($referenceCode) !== '' ? trim($referenceCode) : null;
+                $cleanUnitCost = $unitCostVnd !== null ? max(0, $unitCostVnd) : null;
 
-                if (Schema::hasTable('inventory_lots') && InventoryLot::query()->where('book_edition_id', $freshEdition->id)->exists()) {
-                    $lotBefore = $this->warehouse()->syncEditionProjection((int) $freshEdition->id);
-                    if ($lotBefore !== $before) {
+                if (Schema::hasTable('inventory_lots')) {
+                    $targetBranchId = $this->requireActiveBranchId($branchId, 'điều chỉnh kiểm kê');
+
+                    $branchTotals = InventoryLot::query()
+                        ->where('book_edition_id', $freshEdition->id)
+                        ->where('branch_id', $targetBranchId)
+                        ->selectRaw('COALESCE(SUM(remaining_quantity), 0) as physical_qty, COALESCE(SUM(reserved_quantity), 0) as reserved_qty')
+                        ->first();
+
+                    $branchPhysicalBefore = (int) ($branchTotals?->physical_qty ?? 0);
+                    $branchReserved = (int) ($branchTotals?->reserved_qty ?? 0);
+
+                    if ($targetQuantity === $branchPhysicalBefore) {
+                        return null;
+                    }
+
+                    if ($targetQuantity < $branchReserved) {
                         throw new DomainInvariantException(
-                            'Tồn kho của phiên bản này đã thay đổi đồng thời bởi thao tác khác. Vui lòng tải lại trang và thực hiện kiểm kê lại.',
-                            'inventory.concurrent_modification',
-                            409,
+                            sprintf(
+                                'Số lượng kiểm kê thực tế (%d) thấp hơn số lượng đang giữ chỗ cho đơn hàng/điều chuyển (%d cuốn) tại kho này. Không thể tự động hủy giữ chỗ.',
+                                $targetQuantity,
+                                $branchReserved,
+                            ),
+                            'inventory.below_reserved_quantity',
+                            422,
                         );
                     }
 
+                    $delta = $targetQuantity - $branchPhysicalBefore;
+                    $before = (int) $freshEdition->stock_quantity;
+                    $lotId = null;
+                    $consumedLots = [];
+
                     if ($delta > 0) {
-                        $this->warehouse()->createLot([
+                        $createdLot = $this->warehouse()->createLot([
                             'book_edition_id' => $freshEdition->id,
-                            'branch_id' => $this->warehouse()->findActiveCentralWarehouseId(),
+                            'branch_id' => $targetBranchId,
                             'origin_type' => InventoryLotOrigin::ManualReceipt,
-                            'unit_cost_vnd' => null,
+                            'supplier_id' => null,
+                            'purchase_order_id' => null,
+                            'goods_receipt_id' => null,
+                            'unit_cost_vnd' => $cleanUnitCost,
                             'original_quantity' => $delta,
                             'remaining_quantity' => $delta,
                             'acquired_at' => $now,
-                            'notes' => $this->formatMovementReason($cleanReason, $cleanNotes),
+                            'notes' => $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode),
                         ]);
+                        $lotId = (int) $createdLot->id;
                     } else {
-                        $this->deductFifoFromEditionLots((int) $freshEdition->id, abs($delta), $freshEdition->sku);
+                        $consumedLots = $this->deductFifoFromEditionLots((int) $freshEdition->id, abs($delta), $freshEdition->sku, $targetBranchId);
+                        $lotId = $consumedLots[0]['lot_id'] ?? null;
                     }
 
                     $stockAfter = $this->warehouse()->syncEditionProjection((int) $freshEdition->id);
+                    $structuredReason = $this->formatStructuredNotes($cleanReason, $cleanNotes, $cleanRefCode);
 
-                    $movement = $this->warehouse()->createInventoryMovementRecord(
-                        editionId: (int) $freshEdition->id,
-                        movementType: InventoryMovementType::ManualAdjustment,
-                        quantityDelta: $delta,
-                        stockBefore: $before,
-                        stockAfter: $stockAfter,
-                        reason: $this->formatMovementReason($cleanReason, $cleanNotes),
-                        actorId: $actor?->id,
-                        orderId: null,
-                        branchId: null,
-                        inventoryLotId: null,
-                        referenceType: 'manual_adjustment',
-                        referenceId: null,
-                        occurredAt: $now,
-                    );
+                    if ($delta < 0 && $consumedLots !== []) {
+                        $runningStock = $before;
+                        $firstMovement = null;
+
+                        foreach ($consumedLots as $consumedLot) {
+                            $lotQty = (int) $consumedLot['quantity'];
+                            $lotBefore = $runningStock;
+                            $lotAfter = $runningStock - $lotQty;
+                            $runningStock = $lotAfter;
+
+                            $lotMovement = $this->warehouse()->createInventoryMovementRecord(
+                                editionId: (int) $freshEdition->id,
+                                movementType: InventoryMovementType::ManualAdjustment,
+                                quantityDelta: -$lotQty,
+                                stockBefore: $lotBefore,
+                                stockAfter: $lotAfter,
+                                reason: $structuredReason,
+                                actorId: $actor?->id,
+                                orderId: null,
+                                branchId: $targetBranchId,
+                                inventoryLotId: (int) $consumedLot['lot_id'],
+                                referenceType: 'count_adjustment_shortage',
+                                referenceId: (int) $consumedLot['lot_id'],
+                                occurredAt: $now,
+                            );
+
+                            $firstMovement ??= $lotMovement;
+                        }
+
+                        $movement = $firstMovement;
+                    } else {
+                        $movement = $this->warehouse()->createInventoryMovementRecord(
+                            editionId: (int) $freshEdition->id,
+                            movementType: InventoryMovementType::ManualAdjustment,
+                            quantityDelta: $delta,
+                            stockBefore: $before,
+                            stockAfter: $stockAfter,
+                            reason: $structuredReason,
+                            actorId: $actor?->id,
+                            orderId: null,
+                            branchId: $targetBranchId,
+                            inventoryLotId: $lotId,
+                            referenceType: $delta > 0 ? 'count_adjustment_surplus' : 'count_adjustment_shortage',
+                            referenceId: $lotId,
+                            occurredAt: $now,
+                        );
+                    }
                 } else {
+                    $before = (int) $freshEdition->stock_quantity;
+
+                    if ($targetQuantity === $before) {
+                        return null;
+                    }
+
+                    $delta = $targetQuantity - $before;
                     $affected = BookEdition::query()
                         ->where('id', $freshEdition->id)
                         ->where('format', BookFormat::Printed->value)
@@ -947,6 +1087,9 @@ class OrderInventoryService
         string $reason,
         ?string $notes = null,
         ?string $idempotencyKey = null,
+        ?int $branchId = null,
+        string $sourceType = 'opening_balance',
+        ?string $referenceCode = null,
     ): array {
         if ($items === []) {
             throw new DomainInvariantException(
@@ -1003,6 +1146,9 @@ class OrderInventoryService
             $normalizedItems[] = [
                 'book_edition_id' => $editionId,
                 'quantity' => $quantity,
+                'unit_cost_vnd' => isset($item['unit_cost_vnd']) && $item['unit_cost_vnd'] !== '' && $item['unit_cost_vnd'] !== null
+                    ? max(0, (int) $item['unit_cost_vnd'])
+                    : null,
             ];
         }
 
@@ -1041,7 +1187,11 @@ class OrderInventoryService
 
         try {
             /** @var list<InventoryMovement> $movements */
-            $movements = DB::transaction(function () use ($normalizedItems, $actor, $cleanReason, $cleanNotes): array {
+            $movements = DB::transaction(function () use ($normalizedItems, $actor, $cleanReason, $cleanNotes, $branchId, $sourceType, $referenceCode): array {
+                $targetBranchId = Schema::hasTable('inventory_lots')
+                    ? $this->requireActiveBranchId($branchId, 'nhập kho bổ sung hàng loạt')
+                    : null;
+
                 $editionIds = array_column($normalizedItems, 'book_edition_id');
                 $editions = BookEdition::query()
                     ->whereIn('id', $editionIds)
@@ -1068,6 +1218,10 @@ class OrderInventoryService
                         reason: $cleanReason,
                         notes: $cleanNotes,
                         idempotencyKey: null,
+                        branchId: $targetBranchId,
+                        sourceType: $sourceType,
+                        unitCostVnd: $entry['unit_cost_vnd'],
+                        referenceCode: $referenceCode,
                     );
                 }
 
@@ -1126,41 +1280,72 @@ class OrderInventoryService
     }
 
     /**
-     * Phân trang danh sách phiên bản sách in kèm tìm kiếm và lọc theo tình trạng tồn kho, địa điểm kho.
+     * Phân trang danh sách phiên bản sách in kèm tìm kiếm, sắp xếp và lọc theo tình trạng tồn kho, địa điểm kho.
      *
-     * @param  array{search?: string, stock_status?: string, branch_id?: int|string|null}  $filters
+     * Khi chọn một địa điểm cụ thể (`branch_id` dạng số nguyên), hệ thống dùng `LEFT JOIN` trên `inventory_lots`
+     * để vẫn hiển thị các phiên bản đang hết hàng (0 cuốn) tại chi nhánh/kho đó và lọc `stock_status` theo
+     * tồn khả dụng thực tế của địa điểm đang chọn thay vì tổng tồn toàn mạng lưới.
+     *
+     * @param  array{search?: string, stock_status?: string, branch_id?: int|string|null, sort?: string}  $filters
      */
     public function paginatePhysicalEditions(array $filters = [], int $perPage = 15, string $pageName = 'page'): LengthAwarePaginator
     {
         $search = trim((string) ($filters['search'] ?? ''));
         $stockStatus = trim((string) ($filters['stock_status'] ?? 'all'));
+        $sort = trim((string) ($filters['sort'] ?? 'updated_desc'));
+        if (! in_array($sort, ['updated_desc', 'stock_asc', 'stock_desc', 'title_asc'], true)) {
+            $sort = 'updated_desc';
+        }
+
         $rawBranchId = $filters['branch_id'] ?? null;
         $isUnallocated = $rawBranchId === 'unallocated';
         $branchId = ! $isUnallocated && is_numeric($rawBranchId) && (int) $rawBranchId > 0
             ? (int) $rawBranchId
             : null;
-        $hasLotsTable = ($isUnallocated || $branchId !== null) && Schema::hasTable('inventory_lots');
+        $hasLotsTable = Schema::hasTable('inventory_lots');
+        $useBranchScope = $hasLotsTable && $branchId !== null;
 
-        return BookEdition::query()
+        $query = BookEdition::query()
             ->with(['book.authors', 'book.publisher'])
-            ->where('format', BookFormat::Printed->value)
-            ->when($hasLotsTable && $branchId !== null, static function (Builder $query) use ($branchId): void {
-                $query->whereIn('id', InventoryLot::query()
-                    ->select('book_edition_id')
-                    ->where('branch_id', $branchId));
-            })
-            ->when($hasLotsTable && $isUnallocated, static function (Builder $query): void {
-                $query->whereIn('id', InventoryLot::query()
+            ->where('book_editions.format', BookFormat::Printed->value);
+
+        if ($useBranchScope) {
+            $branchLotSummary = InventoryLot::query()
+                ->selectRaw(
+                    'book_edition_id, '
+                    .'COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as branch_available_qty, '
+                    .'MAX(updated_at) as branch_last_lot_updated_at'
+                )
+                ->where('branch_id', $branchId)
+                ->where('remaining_quantity', '>', 0)
+                ->groupBy('book_edition_id');
+
+            $query
+                ->leftJoinSub($branchLotSummary, 'branch_lots', static function ($join): void {
+                    $join->on('branch_lots.book_edition_id', '=', 'book_editions.id');
+                })
+                ->select([
+                    'book_editions.*',
+                    DB::raw('COALESCE(branch_lots.branch_available_qty, 0) as scoped_available_qty'),
+                    DB::raw('branch_lots.branch_last_lot_updated_at as scoped_last_lot_updated_at'),
+                ]);
+        } else {
+            $query->select('book_editions.*');
+        }
+
+        $query
+            ->when($hasLotsTable && $isUnallocated, static function (Builder $builder): void {
+                $builder->whereIn('book_editions.id', InventoryLot::query()
                     ->select('book_edition_id')
                     ->whereNull('branch_id')
                     ->where('remaining_quantity', '>', 0));
             })
-            ->when($search !== '', function (Builder $query) use ($search): void {
+            ->when($search !== '', function (Builder $builder) use ($search): void {
                 $like = '%'.$search.'%';
-                $query->where(function (Builder $nested) use ($like): void {
-                    $nested->where('sku', 'like', $like)
-                        ->orWhere('isbn', 'like', $like)
-                        ->orWhere('edition_label', 'like', $like)
+                $builder->where(function (Builder $nested) use ($like): void {
+                    $nested->where('book_editions.sku', 'like', $like)
+                        ->orWhere('book_editions.isbn', 'like', $like)
+                        ->orWhere('book_editions.edition_label', 'like', $like)
                         ->orWhereHas('book', static function (Builder $bookQuery) use ($like): void {
                             $bookQuery->where('title', 'like', $like)
                                 ->orWhereHas('authors', static function (Builder $authorQuery) use ($like): void {
@@ -1168,20 +1353,63 @@ class OrderInventoryService
                                 });
                         });
                 });
-            })
-            ->when($stockStatus === 'out_of_stock', static function (Builder $query): void {
-                $query->where('stock_quantity', '<=', 0);
-            })
-            ->when($stockStatus === 'low_stock', static function (Builder $query): void {
-                $query->where('stock_quantity', '>', 0)
-                    ->where('stock_quantity', '<=', self::LOW_STOCK_THRESHOLD);
-            })
-            ->when($stockStatus === 'in_stock', static function (Builder $query): void {
-                $query->where('stock_quantity', '>', 0);
-            })
-            ->orderBy('stock_quantity', 'asc')
-            ->orderByDesc('updated_at')
-            ->orderBy('id', 'asc')
+            });
+
+        if ($useBranchScope) {
+            match ($stockStatus) {
+                'out_of_stock' => $query->whereRaw('COALESCE(branch_lots.branch_available_qty, 0) <= 0'),
+                'low_stock' => $query->whereRaw(
+                    'COALESCE(branch_lots.branch_available_qty, 0) > 0 AND COALESCE(branch_lots.branch_available_qty, 0) <= ?',
+                    [self::LOW_STOCK_THRESHOLD],
+                ),
+                'in_stock' => $query->whereRaw('COALESCE(branch_lots.branch_available_qty, 0) > 0'),
+                default => null,
+            };
+        } else {
+            match ($stockStatus) {
+                'out_of_stock' => $query->where('book_editions.stock_quantity', '<=', 0),
+                'low_stock' => $query->where('book_editions.stock_quantity', '>', 0)
+                    ->where('book_editions.stock_quantity', '<=', self::LOW_STOCK_THRESHOLD),
+                'in_stock' => $query->where('book_editions.stock_quantity', '>', 0),
+                default => null,
+            };
+        }
+
+        match ($sort) {
+            'stock_asc' => $useBranchScope
+                ? $query->orderByRaw('COALESCE(branch_lots.branch_available_qty, 0) ASC')
+                    ->orderByDesc('book_editions.updated_at')
+                    ->orderBy('book_editions.id', 'asc')
+                : $query->orderBy('book_editions.stock_quantity', 'asc')
+                    ->orderByDesc('book_editions.updated_at')
+                    ->orderBy('book_editions.id', 'asc'),
+            'stock_desc' => $useBranchScope
+                ? $query->orderByRaw('COALESCE(branch_lots.branch_available_qty, 0) DESC')
+                    ->orderByDesc('book_editions.updated_at')
+                    ->orderBy('book_editions.id', 'asc')
+                : $query->orderBy('book_editions.stock_quantity', 'desc')
+                    ->orderByDesc('book_editions.updated_at')
+                    ->orderBy('book_editions.id', 'asc'),
+            'title_asc' => $query
+                ->orderByRaw('(SELECT title FROM books WHERE books.id = book_editions.book_id) ASC')
+                ->orderBy('book_editions.id', 'asc'),
+            default => $useBranchScope
+                ? $query
+                    ->orderByRaw('CASE WHEN branch_lots.branch_last_lot_updated_at IS NOT NULL THEN 0 ELSE 1 END ASC')
+                    ->orderByRaw('COALESCE(branch_lots.branch_last_lot_updated_at, book_editions.updated_at) DESC')
+                    ->orderByRaw('COALESCE(branch_lots.branch_available_qty, 0) DESC')
+                    ->orderByDesc('book_editions.id')
+                : ($hasLotsTable
+                    ? $query
+                        ->orderByRaw('COALESCE((SELECT MAX(inventory_lots.updated_at) FROM inventory_lots WHERE inventory_lots.book_edition_id = book_editions.id), book_editions.updated_at) DESC')
+                        ->orderByDesc('book_editions.updated_at')
+                        ->orderByDesc('book_editions.id')
+                    : $query
+                        ->orderByDesc('book_editions.updated_at')
+                        ->orderByDesc('book_editions.id')),
+        };
+
+        return $query
             ->paginate($perPage, ['*'], $pageName)
             ->withQueryString();
     }
@@ -1346,15 +1574,74 @@ class OrderInventoryService
     }
 
     /**
-     * Trừ tồn kho theo thứ tự FIFO `(acquired_at ASC, id ASC)` trên các lô của một phiên bản sách in.
+     * Xác thực kho/chi nhánh mục tiêu bắt buộc và đang hoạt động cho thao tác biến động tồn kho.
      *
      * @throws DomainInvariantException
      */
-    private function deductFifoFromEditionLots(int $editionId, int $quantity, string $sku): void
+    private function requireActiveBranchId(?int $branchId, string $operationLabel): int
+    {
+        if ($branchId === null || $branchId <= 0) {
+            throw new DomainInvariantException(
+                "Vui lòng chọn kho/chi nhánh cụ thể cho thao tác {$operationLabel}. Chế độ Tất cả địa điểm chỉ dùng để xem tổng hợp.",
+                'inventory.branch_required',
+                422,
+            );
+        }
+
+        $isActive = \App\Models\Branch::query()
+            ->where('id', $branchId)
+            ->where('status', \App\Enums\BranchStatus::Active->value)
+            ->exists();
+
+        if (! $isActive) {
+            throw new DomainInvariantException(
+                'Kho/chi nhánh được chọn không tồn tại hoặc đang ngừng hoạt động.',
+                'inventory.branch_inactive',
+                422,
+            );
+        }
+
+        return $branchId;
+    }
+
+    /**
+     * Ghép lý do, mã chứng từ, đơn vị tiếp nhận và ghi chú thành chuỗi sổ cái ngắn gọn.
+     */
+    private function formatStructuredNotes(
+        string $cleanReason,
+        ?string $cleanNotes = null,
+        ?string $referenceCode = null,
+        ?string $recipient = null,
+    ): string {
+        $parts = [$cleanReason];
+        if ($recipient !== null) {
+            $parts[] = "Tiếp nhận: {$recipient}";
+        }
+        if ($referenceCode !== null) {
+            $parts[] = "CT: {$referenceCode}";
+        }
+        if ($cleanNotes !== null) {
+            $parts[] = $cleanNotes;
+        }
+
+        return Str::limit(implode(' — ', $parts), 255, '');
+    }
+
+    /**
+     * Trừ tồn kho theo thứ tự FIFO `(acquired_at ASC, id ASC)` giới hạn nghiêm ngặt trong một kho/chi nhánh cụ thể.
+     *
+     * @return list<array{lot_id: int, lot_code: string, quantity: int, unit_cost_vnd: int|null}>
+     *
+     * @throws DomainInvariantException
+     */
+    private function deductFifoFromEditionLots(int $editionId, int $quantity, string $sku, ?int $branchId = null): array
     {
         $needed = $quantity;
+        $consumed = [];
+
         $lots = InventoryLot::query()
             ->where('book_edition_id', $editionId)
+            ->when($branchId !== null, static fn (Builder $q) => $q->where('branch_id', $branchId))
             ->whereRaw('remaining_quantity > reserved_quantity')
             ->orderBy('acquired_at', 'asc')
             ->orderBy('id', 'asc')
@@ -1384,15 +1671,22 @@ class OrderInventoryService
                 );
             }
 
+            $consumed[] = [
+                'lot_id' => (int) $lot->id,
+                'lot_code' => (string) $lot->lot_code,
+                'quantity' => $take,
+                'unit_cost_vnd' => $lot->unit_cost_vnd !== null ? (int) $lot->unit_cost_vnd : null,
+            ];
+
             $needed -= $take;
         }
 
         if ($needed > 0) {
-            $availableStock = $this->warehouse()->getEditionAvailability($editionId);
+            $availableStock = $this->warehouse()->getEditionAvailability($editionId, $branchId);
 
             throw new DomainInvariantException(
                 sprintf(
-                    'Số lượng xuất kho (%d) vượt quá tồn kho hiện có (%d) của phiên bản "%s". Không thể để tồn kho âm.',
+                    'Số lượng xuất kho (%d) vượt quá tồn kho khả dụng tại kho đã chọn (%d) của phiên bản "%s". Không thể trừ sang kho khác hoặc để tồn kho âm.',
                     $quantity,
                     $availableStock,
                     $sku !== '' ? $sku : '#'.$editionId,
@@ -1401,5 +1695,7 @@ class OrderInventoryService
                 422,
             );
         }
+
+        return $consumed;
     }
 }

@@ -256,42 +256,11 @@
                             </select>
                         </x-admin.form-field>
 
-                        <div class="bs-ad-form-grid-3">
-                            <x-admin.form-field label="Đơn giá nhập báo giá (VNĐ)" for="offer-cost" :required="true" :error="$errors->first('quoted_unit_cost_vnd')">
-                                <input
-                                    id="offer-cost"
-                                    name="quoted_unit_cost_vnd"
-                                    type="number"
-                                    min="0"
-                                    required
-                                    value="{{ old('quoted_unit_cost_vnd') }}"
-                                    class="bs-ad-input @error('quoted_unit_cost_vnd') bs-ad-input-error @enderror"
-                                >
-                            </x-admin.form-field>
-
-                            <x-admin.form-field label="SL khai báo tại NCC" for="offer-qty" :required="true" :error="$errors->first('declared_available_qty')">
-                                <input
-                                    id="offer-qty"
-                                    name="declared_available_qty"
-                                    type="number"
-                                    min="0"
-                                    value="{{ old('declared_available_qty', 0) }}"
-                                    required
-                                    class="bs-ad-input @error('declared_available_qty') bs-ad-input-error @enderror"
-                                >
-                            </x-admin.form-field>
-
-                            <x-admin.form-field label="Thời gian giao (ngày)" for="offer-lead-time" :error="$errors->first('lead_time_days')">
-                                <input
-                                    id="offer-lead-time"
-                                    name="lead_time_days"
-                                    type="number"
-                                    min="0"
-                                    value="{{ old('lead_time_days') }}"
-                                    class="bs-ad-input @error('lead_time_days') bs-ad-input-error @enderror"
-                                >
-                            </x-admin.form-field>
-                        </div>
+                        @include('admin.suppliers.partials.offer-fields', [
+                            'idPrefix' => 'offer',
+                            'useOldValues' => true,
+                            'showErrors' => true,
+                        ])
 
                         <div class="flex justify-end">
                             <x-admin.button type="submit" variant="primary" size="sm" data-loading-text="Đang lưu...">

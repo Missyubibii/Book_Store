@@ -1,4 +1,5 @@
 import { initSmartScroll } from './smart-scroll.js';
+import { initInventoryDocumentsUi } from './inventory-documents.js';
 
 /**
  * Tương tác khu vực Quản trị Book_Store (Stage 01B.4 -> 01B.5.1).
@@ -716,6 +717,7 @@ export const initAdminUi = (root = document) => {
     initBookCoverPreview(root);
     initWarehousePartialPagination(root);
     initWarehouseModals(root);
+    initInventoryDocumentsUi(root);
     initTransferCreateForm(root);
     initPurchaseOrderCreateForm(root);
     initAdminStateConfirmModal(root);
@@ -966,14 +968,110 @@ const initAdminShell = (root = document) => {
             sidebarToggleBtn.setAttribute('title', 'Mở danh mục quản trị');
         }
 
+        const sidebarNav = sidebar.querySelector('[data-sidebar-scroll-container]');
+        const sidebarUserId = sidebarNav?.getAttribute('data-sidebar-user-id') || 'guest';
+        const SCROLL_STORAGE_KEY = `bs_admin_sidebar_scroll:${sidebarUserId}`;
+        const NAV_INTENT_KEY = `bs_admin_sidebar_nav_intent:${sidebarUserId}`;
+
+        const clampSidebarScroll = (targetTop) => {
+            if (!sidebarNav) {
+                return 0;
+            }
+            const maxScroll = Math.max(0, sidebarNav.scrollHeight - sidebarNav.clientHeight);
+            return Math.max(0, Math.min(Number(targetTop) || 0, maxScroll));
+        };
+
+        const saveSidebarScroll = () => {
+            if (!sidebarNav) {
+                return;
+            }
+            try {
+                window.sessionStorage.setItem(SCROLL_STORAGE_KEY, String(Math.round(sidebarNav.scrollTop)));
+            } catch {
+                // Bỏ qua khi trình duyệt chặn sessionStorage
+            }
+        };
+
+        const restoreSidebarScroll = ({ allowSmartReveal = false } = {}) => {
+            if (!sidebarNav) {
+                return;
+            }
+
+            let savedRaw = null;
+            let navIntent = null;
+            try {
+                savedRaw = window.sessionStorage.getItem(SCROLL_STORAGE_KEY);
+                navIntent = window.sessionStorage.getItem(NAV_INTENT_KEY);
+                if (allowSmartReveal && navIntent !== null) {
+                    window.sessionStorage.removeItem(NAV_INTENT_KEY);
+                }
+            } catch {
+                // Bỏ qua khi trình duyệt chặn sessionStorage
+            }
+
+            if (savedRaw !== null) {
+                const parsed = Number.parseInt(savedRaw, 10);
+                if (!Number.isNaN(parsed) && parsed >= 0) {
+                    sidebarNav.scrollTop = clampSidebarScroll(parsed);
+                }
+            }
+
+            // Chỉ tự động cuộn để hiện mục đang hoạt động khi người dùng đi từ Tìm kiếm toàn cục / URL trực tiếp
+            // VÀ mục đó đang nằm ngoài vùng nhìn thấy của sidebar.
+            if (allowSmartReveal && navIntent !== 'sidebar') {
+                const activeLink = sidebarNav.querySelector('a.bs-ad-sidebar-link.is-active, a.bs-ad-sidebar-link[aria-current="page"]');
+                if (activeLink) {
+                    const navRect = sidebarNav.getBoundingClientRect();
+                    const linkRect = activeLink.getBoundingClientRect();
+                    const isAbove = linkRect.top < navRect.top + 8;
+                    const isBelow = linkRect.bottom > navRect.bottom - 8;
+
+                    if (isAbove || isBelow) {
+                        const offsetWithinNav = linkRect.top - navRect.top + sidebarNav.scrollTop;
+                        const centeredTop = offsetWithinNav - (sidebarNav.clientHeight / 2) + (linkRect.height / 2);
+                        sidebarNav.scrollTop = clampSidebarScroll(centeredTop);
+                        saveSidebarScroll();
+                    }
+                }
+            }
+        };
+
+        if (sidebarNav) {
+            restoreSidebarScroll({ allowSmartReveal: true });
+
+            let scrollRafId = null;
+            sidebarNav.addEventListener('scroll', () => {
+                if (scrollRafId !== null) {
+                    return;
+                }
+                scrollRafId = window.requestAnimationFrame(() => {
+                    scrollRafId = null;
+                    saveSidebarScroll();
+                });
+            }, { passive: true });
+
+            window.addEventListener('pagehide', saveSidebarScroll);
+            window.addEventListener('beforeunload', saveSidebarScroll);
+            window.addEventListener('pageshow', () => {
+                restoreSidebarScroll({ allowSmartReveal: false });
+            });
+        }
+
         sidebarToggleBtn.addEventListener('click', () => {
             if (isDesktopViewport()) {
+                const preservedTop = sidebarNav ? sidebarNav.scrollTop : 0;
                 const nextCollapsed = !sidebar.classList.contains('is-collapsed');
                 applyDesktopCollapsedState(nextCollapsed);
                 try {
                     window.localStorage.setItem(STORAGE_KEY, nextCollapsed ? '1' : '0');
                 } catch {
                     // Bỏ qua nếu trình duyệt chặn localStorage
+                }
+                if (sidebarNav) {
+                    window.requestAnimationFrame(() => {
+                        sidebarNav.scrollTop = clampSidebarScroll(preservedTop);
+                        saveSidebarScroll();
+                    });
                 }
             } else {
                 setMobileDrawerOpen(!sidebar.classList.contains('is-mobile-open'));
@@ -990,6 +1088,12 @@ const initAdminShell = (root = document) => {
 
         sidebar.querySelectorAll('a.bs-ad-sidebar-link').forEach((link) => {
             link.addEventListener('click', () => {
+                saveSidebarScroll();
+                try {
+                    window.sessionStorage.setItem(NAV_INTENT_KEY, 'sidebar');
+                } catch {
+                    // Bỏ qua khi trình duyệt chặn sessionStorage
+                }
                 if (!isDesktopViewport() && sidebar.classList.contains('is-mobile-open')) {
                     setMobileDrawerOpen(false);
                 }
@@ -1170,8 +1274,7 @@ const initWarehousePartialPagination = (root = document) => {
 };
 
 /**
- * Điều khiển các hộp thoại Quản lý kho hàng (`#inventory-receive-dialog`, `#inventory-issue-dialog`,
- * `#inventory-adjust-dialog`, `#inventory-quick-receive-dialog`, `#inventory-bulk-receive-dialog`, `#inventory-lot-detail-dialog`).
+ * Điều khiển hộp thoại chi tiết lô FIFO (`#inventory-lot-detail-dialog`) trên trang Quản lý kho hàng.
  * Dùng event delegation trên `document` để tương thích với phân trang AJAX từng phần.
  *
  * @param {Document|HTMLElement} root
@@ -1189,54 +1292,7 @@ const initWarehouseModals = (root = document) => {
 
     document.documentElement.dataset.bsWhModalsBound = '1';
 
-    const formatInt = (n) => new Intl.NumberFormat('vi-VN').format(Number(n) || 0);
-    const makeUuid = () => {
-        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-            return window.crypto.randomUUID();
-        }
-        return `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    };
-
-    const dialogIds = [
-        'inventory-receive-dialog',
-        'inventory-issue-dialog',
-        'inventory-adjust-dialog',
-        'inventory-quick-receive-dialog',
-        'inventory-bulk-receive-dialog',
-        'inventory-lot-detail-dialog',
-    ];
-
     const getDialog = (id) => document.getElementById(id);
-
-    const updateSinglePreview = (type, dialog, currentStock) => {
-        const qtyInput = dialog.querySelector('[data-inv-qty]');
-        const previewEl = dialog.querySelector('[data-inv-preview]');
-        if (!qtyInput || !previewEl) {
-            return;
-        }
-
-        const val = parseInt(qtyInput.value, 10);
-        if (Number.isNaN(val)) {
-            previewEl.textContent = 'Nhập số hợp lệ';
-            return;
-        }
-
-        if (type === 'receive' || type === 'quick-receive') {
-            const safeVal = Math.max(0, val);
-            const after = currentStock + safeVal;
-            previewEl.textContent = `Sau nhập: ${formatInt(currentStock)} → ${formatInt(after)} cuốn (+${formatInt(safeVal)})`;
-        } else if (type === 'issue') {
-            const safeVal = Math.max(0, val);
-            const after = currentStock - safeVal;
-            previewEl.textContent = after < 0
-                ? `Vượt tồn kho hiện có (${formatInt(currentStock)} cuốn)`
-                : `Sau xuất: ${formatInt(currentStock)} → ${formatInt(after)} cuốn (-${formatInt(safeVal)})`;
-        } else if (type === 'adjust') {
-            const delta = val - currentStock;
-            const sign = delta > 0 ? '+' : '';
-            previewEl.textContent = `Sau điều chỉnh: ${formatInt(currentStock)} → ${formatInt(val)} cuốn (${sign}${formatInt(delta)})`;
-        }
-    };
 
     const openNativeDialog = (dialog, opener) => {
         if (!dialog || typeof dialog.showModal !== 'function') {
@@ -1246,240 +1302,52 @@ const initWarehouseModals = (root = document) => {
         dialog.showModal();
     };
 
-    // Quick single-edition receive selector synchronization
-    const quickDialog = getDialog('inventory-quick-receive-dialog');
-    if (quickDialog) {
-        const quickForm = quickDialog.querySelector('form');
-        const quickSelect = quickDialog.querySelector('[data-inv-quick-edition]');
-        const quickQty = quickDialog.querySelector('[data-inv-qty]');
-        const quickCurrent = quickDialog.querySelector('[data-inv-current]');
-
-        const syncQuickEdition = () => {
-            if (!quickSelect || !quickForm) {
-                return;
-            }
-            const opt = quickSelect.selectedOptions?.[0];
-            const actionUrl = opt?.getAttribute('data-receive-url') || '';
-            const currentStock = parseInt(opt?.getAttribute('data-current-stock') || '0', 10);
-            quickForm.action = actionUrl;
-            if (quickCurrent) {
-                quickCurrent.textContent = formatInt(currentStock);
-            }
-            updateSinglePreview('quick-receive', quickDialog, currentStock);
-        };
-
-        quickSelect?.addEventListener('change', syncQuickEdition);
-        quickQty?.addEventListener('input', () => {
-            const opt = quickSelect?.selectedOptions?.[0];
-            const currentStock = parseInt(opt?.getAttribute('data-current-stock') || '0', 10);
-            updateSinglePreview('quick-receive', quickDialog, currentStock);
+    const lotDialog = getDialog('inventory-lot-detail-dialog');
+    if (lotDialog) {
+        lotDialog.querySelectorAll('[data-inv-close]').forEach((closeBtn) => {
+            closeBtn.addEventListener('click', () => lotDialog.close());
         });
-    }
-
-    // Bulk receive modal dynamic rows
-    const bulkDialog = getDialog('inventory-bulk-receive-dialog');
-    const bulkRowsContainer = bulkDialog?.querySelector('[data-inv-bulk-rows]') || null;
-    const bulkRowTemplate = document.getElementById('inv-bulk-row-template');
-    const bulkSummary = bulkDialog?.querySelector('[data-inv-bulk-summary]') || null;
-    let bulkRowCounter = 0;
-
-    const updateBulkSummary = () => {
-        if (!bulkRowsContainer || !bulkSummary) {
-            return;
-        }
-        const rows = Array.from(bulkRowsContainer.querySelectorAll('[data-inv-bulk-row]'));
-        let validCount = 0;
-        let totalQty = 0;
-        const seen = new Set();
-        let hasDuplicate = false;
-
-        rows.forEach((row) => {
-            const ed = row.querySelector('[data-inv-bulk-edition]')?.value || '';
-            const qty = parseInt(row.querySelector('[data-inv-bulk-qty]')?.value || '0', 10);
-            if (ed !== '') {
-                if (seen.has(ed)) {
-                    hasDuplicate = true;
-                }
-                seen.add(ed);
-                validCount += 1;
-                if (!Number.isNaN(qty) && qty > 0) {
-                    totalQty += qty;
-                }
+        lotDialog.addEventListener('click', (event) => {
+            if (event.target === lotDialog) {
+                lotDialog.close();
             }
         });
-
-        const dupNotice = hasDuplicate
-            ? ' · <span class="text-[#D70015] font-medium">Lưu ý: Có phiên bản bị chọn trùng dòng.</span>'
-            : '';
-        bulkSummary.innerHTML = `Đang chọn <strong>${formatInt(validCount)}</strong> phiên bản · Tổng nhập thêm: <strong class="text-[#248A3D]">+${formatInt(totalQty)} cuốn</strong>${dupNotice}`;
-    };
-
-    const addBulkRow = () => {
-        if (!bulkRowsContainer || !bulkRowTemplate) {
-            return;
-        }
-        const html = bulkRowTemplate.innerHTML.replace(/__INDEX__/g, String(bulkRowCounter++));
-        const wrapper = document.createElement('div');
-        wrapper.innerHTML = html.trim();
-        const row = wrapper.firstElementChild;
-        if (!row) {
-            return;
-        }
-
-        row.querySelector('[data-inv-bulk-edition]')?.addEventListener('change', updateBulkSummary);
-        row.querySelector('[data-inv-bulk-qty]')?.addEventListener('input', updateBulkSummary);
-        row.querySelector('[data-inv-bulk-remove]')?.addEventListener('click', () => {
-            if (bulkRowsContainer.querySelectorAll('[data-inv-bulk-row]').length > 1) {
-                row.remove();
-                updateBulkSummary();
-            }
-        });
-
-        bulkRowsContainer.appendChild(row);
-        updateBulkSummary();
-    };
-
-    bulkDialog?.querySelector('[data-inv-bulk-add]')?.addEventListener('click', addBulkRow);
-
-    // Close / backdrop handlers for all native dialogs
-    dialogIds.forEach((id) => {
-        const dialog = getDialog(id);
-        if (!dialog) {
-            return;
-        }
-        dialog.querySelectorAll('[data-inv-close]').forEach((closeBtn) => {
-            closeBtn.addEventListener('click', () => dialog.close());
-        });
-        dialog.addEventListener('click', (event) => {
-            if (event.target === dialog) {
-                dialog.close();
-            }
-        });
-        dialog.addEventListener('close', () => {
-            const ret = dialog.__returnFocusEl;
+        lotDialog.addEventListener('close', () => {
+            const ret = lotDialog.__returnFocusEl;
             if (ret && typeof ret.focus === 'function' && document.contains(ret)) {
                 ret.focus();
             }
         });
-    });
+    }
 
-    // Event delegation on document for action buttons (works seamlessly across AJAX swaps)
     document.addEventListener('click', (event) => {
-        const actionBtn = event.target?.closest?.('[data-inv-action]');
-        if (actionBtn) {
-            const type = actionBtn.getAttribute('data-inv-action');
-            const dialog = type === 'receive'
-                ? getDialog('inventory-receive-dialog')
-                : type === 'issue'
-                    ? getDialog('inventory-issue-dialog')
-                    : type === 'adjust'
-                        ? getDialog('inventory-adjust-dialog')
-                        : null;
-            if (!dialog) {
-                return;
-            }
-
-            const form = dialog.querySelector('form');
-            const currentStock = parseInt(actionBtn.getAttribute('data-current-stock') || '0', 10);
-            const title = actionBtn.getAttribute('data-edition-title') || '';
-            const label = actionBtn.getAttribute('data-edition-label') || '';
-            const sku = actionBtn.getAttribute('data-edition-sku') || '';
-
-            if (form) {
-                form.action = actionBtn.getAttribute('data-action-url') || '';
-                form.reset();
-                const idemInput = form.querySelector('[data-inv-idem]');
-                if (idemInput) {
-                    idemInput.value = makeUuid();
-                }
-            }
-
-            const metaEl = dialog.querySelector('[data-inv-meta]');
-            if (metaEl) {
-                metaEl.textContent = `${title} — ${label} (SKU: ${sku})`;
-            }
-            const currentEl = dialog.querySelector('[data-inv-current]');
-            if (currentEl) {
-                currentEl.textContent = formatInt(currentStock);
-            }
-
-            const qtyInput = dialog.querySelector('[data-inv-qty]');
-            if (qtyInput) {
-                if (type === 'adjust') {
-                    qtyInput.value = String(currentStock);
-                } else if (type === 'issue') {
-                    qtyInput.max = String(Math.max(1, currentStock));
-                    qtyInput.value = '1';
-                } else {
-                    qtyInput.value = '10';
-                }
-                qtyInput.oninput = () => updateSinglePreview(type, dialog, currentStock);
-            }
-
-            updateSinglePreview(type, dialog, currentStock);
-            openNativeDialog(dialog, actionBtn);
-            return;
-        }
-
-        const quickBtn = event.target?.closest?.('[data-inv-open-quick-receive]');
-        if (quickBtn && quickDialog) {
-            const form = quickDialog.querySelector('form');
-            form?.reset();
-            const idemInput = quickDialog.querySelector('[data-inv-idem]');
-            if (idemInput) {
-                idemInput.value = makeUuid();
-            }
-            const quickSelect = quickDialog.querySelector('[data-inv-quick-edition]');
-            if (quickSelect) {
-                quickSelect.dispatchEvent(new Event('change'));
-            }
-            openNativeDialog(quickDialog, quickBtn);
-            return;
-        }
-
-        const bulkBtn = event.target?.closest?.('[data-inv-open-bulk]');
-        if (bulkBtn && bulkDialog) {
-            const form = bulkDialog.querySelector('form');
-            form?.reset();
-            const idemInput = bulkDialog.querySelector('[data-inv-idem]');
-            if (idemInput) {
-                idemInput.value = makeUuid();
-            }
-            if (bulkRowsContainer) {
-                bulkRowsContainer.innerHTML = '';
-                bulkRowCounter = 0;
-                addBulkRow();
-            }
-            openNativeDialog(bulkDialog, bulkBtn);
-            return;
-        }
-
         const lotBtn = event.target?.closest?.('[data-lot-detail]');
-        if (lotBtn) {
-            const lotDialog = getDialog('inventory-lot-detail-dialog');
-            if (!lotDialog) {
-                return;
-            }
-            const setText = (attr, value) => {
-                const el = lotDialog.querySelector(`[data-lot-field="${attr}"]`);
-                if (el) {
-                    el.textContent = value || '—';
-                }
-            };
-            setText('lot_code', lotBtn.getAttribute('data-lot-code'));
-            setText('book_title', lotBtn.getAttribute('data-lot-book'));
-            setText('branch', lotBtn.getAttribute('data-lot-branch'));
-            setText('origin', lotBtn.getAttribute('data-lot-origin'));
-            setText('acquired_at', lotBtn.getAttribute('data-lot-acquired'));
-            setText('unit_cost', lotBtn.getAttribute('data-lot-cost'));
-            setText('quantities', lotBtn.getAttribute('data-lot-quantities'));
-            setText('supplier', lotBtn.getAttribute('data-lot-supplier'));
-            setText('po', lotBtn.getAttribute('data-lot-po'));
-            setText('receipt', lotBtn.getAttribute('data-lot-receipt'));
-            setText('source_lot', lotBtn.getAttribute('data-lot-source'));
-            setText('notes', lotBtn.getAttribute('data-lot-notes'));
-            openNativeDialog(lotDialog, lotBtn);
+        if (!lotBtn) {
+            return;
         }
+        const activeLotDialog = getDialog('inventory-lot-detail-dialog');
+        if (!activeLotDialog) {
+            return;
+        }
+        const setText = (attr, value) => {
+            const el = activeLotDialog.querySelector(`[data-lot-field="${attr}"]`);
+            if (el) {
+                el.textContent = value || '—';
+            }
+        };
+        setText('lot_code', lotBtn.getAttribute('data-lot-code'));
+        setText('book_title', lotBtn.getAttribute('data-lot-book'));
+        setText('branch', lotBtn.getAttribute('data-lot-branch'));
+        setText('origin', lotBtn.getAttribute('data-lot-origin'));
+        setText('acquired_at', lotBtn.getAttribute('data-lot-acquired'));
+        setText('unit_cost', lotBtn.getAttribute('data-lot-cost'));
+        setText('quantities', lotBtn.getAttribute('data-lot-quantities'));
+        setText('supplier', lotBtn.getAttribute('data-lot-supplier'));
+        setText('po', lotBtn.getAttribute('data-lot-po'));
+        setText('receipt', lotBtn.getAttribute('data-lot-receipt'));
+        setText('source_lot', lotBtn.getAttribute('data-lot-source'));
+        setText('notes', lotBtn.getAttribute('data-lot-notes'));
+        openNativeDialog(activeLotDialog, lotBtn);
     });
 };
 

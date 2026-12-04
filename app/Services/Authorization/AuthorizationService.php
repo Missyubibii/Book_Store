@@ -11,11 +11,15 @@ use App\Enums\BranchType;
 use App\Enums\RoleScope;
 use App\Enums\StaffAccessStatus;
 use App\Models\Branch;
+use App\Models\Order;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Động cơ phân quyền cốt lõi RBAC của Book_Store (deny-by-default).
@@ -525,5 +529,92 @@ class AuthorizationService
         $accessibleBranchIds = $this->accessibleCommerceBranchIds($user);
 
         return $accessibleBranchIds !== null && in_array($branchId, $accessibleBranchIds, true);
+    }
+
+    /**
+     * Xác định tài khoản có quyền truy cập khu vực làm việc nội bộ (Quản trị / Kho / Chi nhánh) hay không.
+     *
+     * Điều kiện: có ít nhất một phân quyền nhân sự hiệu lực và đã hoàn tất đổi mật khẩu tạm bắt buộc.
+     */
+    public function canAccessAdminWorkspace(?User $user): bool
+    {
+        return $this->hasEffectiveStaffAuthorization($user);
+    }
+
+    /**
+     * Phân giải tuyến đích mặc định theo đúng vai trò và phạm vi phân quyền của tài khoản sau khi đăng nhập
+     * hoặc khi chuyển đổi không gian làm việc từ trang chủ hiệu sách.
+     *
+     * Thứ tự ưu tiên:
+     * 1. Super Admin hiệu lực -> Bảng điều khiển Quản trị (`admin.dashboard`).
+     * 2. Nhân sự có quyền Kho trung tâm -> Không gian Kho trung tâm (`admin.central-warehouse.show`).
+     * 3. Quản lý chi nhánh bán lẻ -> Hồ sơ chi nhánh chính được quản lý (`admin.branches.show`) hoặc danh sách chi nhánh (`admin.branches.index`).
+     * 4. Nhân sự vận hành nội bộ khác -> Đơn hàng (`admin.orders.index`), Kho hàng (`admin.inventory.index`), Chi nhánh được phân công hoặc Thông báo nội bộ.
+     * 5. Đại diện Nhà cung cấp -> Cổng nhà cung cấp (`supplier.portal.index`).
+     * 6. Khách hàng / Mặc định -> Trang chủ hiệu sách (`home`).
+     */
+    public function resolveDefaultWorkspaceRoute(?User $user): string
+    {
+        if ($user === null || ! $user->exists) {
+            return route('home');
+        }
+
+        if ($this->isEffectiveSuperAdmin($user)) {
+            return route('admin.dashboard');
+        }
+
+        if ($this->canAccessCentralWarehouse($user)) {
+            return route('admin.central-warehouse.show');
+        }
+
+        $managedRetailBranchIds = $this->managedRetailBranchIds($user);
+        if (Gate::forUser($user)->allows('viewAny', Branch::class)) {
+            if ($managedRetailBranchIds !== []) {
+                $primaryBranchId = DB::table('branch_assignments')
+                    ->where('user_id', $user->id)
+                    ->whereIn('branch_id', $managedRetailBranchIds)
+                    ->where('status', BranchAssignmentStatus::Active->value)
+                    ->orderByDesc('is_primary')
+                    ->orderBy('branch_id')
+                    ->value('branch_id');
+
+                $targetBranchId = $primaryBranchId !== null ? (int) $primaryBranchId : $managedRetailBranchIds[0];
+
+                return route('admin.branches.show', ['branch' => $targetBranchId]);
+            }
+
+            return route('admin.branches.index');
+        }
+
+        if ($managedRetailBranchIds !== []) {
+            if (Schema::hasTable('orders') && Gate::forUser($user)->allows('viewAny', Order::class)) {
+                return route('admin.orders.index');
+            }
+
+            return route('admin.inventory.index');
+        }
+
+        if ($this->hasEffectiveStaffAuthorization($user)) {
+            if (Schema::hasTable('orders') && Gate::forUser($user)->allows('viewAny', Order::class)) {
+                return route('admin.orders.index');
+            }
+
+            $accessibleCommerceBranchIds = $this->accessibleCommerceBranchIds($user);
+            if ($accessibleCommerceBranchIds === null || $accessibleCommerceBranchIds !== []) {
+                return route('admin.inventory.index');
+            }
+
+            return route('admin.notifications.index');
+        }
+
+        if (
+            Schema::hasTable('supplier_users')
+            && Schema::hasTable('suppliers')
+            && Gate::forUser($user)->allows('accessPortal', Supplier::class)
+        ) {
+            return route('supplier.portal.index');
+        }
+
+        return route('home');
     }
 }

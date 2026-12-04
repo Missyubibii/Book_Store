@@ -31,6 +31,20 @@
     $orderShipments = $order->relationLoaded('shipments') ? $order->shipments : collect();
     $orderReturns = $order->relationLoaded('returns') ? $order->returns : collect();
     $branchOptions = $activeBranches ?? collect();
+    $linkedTransfers = $linkedTransfers ?? collect();
+    $allocationReason = $allocationReason ?? null;
+    $responsibleBranch = $order->fulfillmentBranch ?? $order->pickupBranch;
+    $fulfillmentWarehouseBranch = $orderShipments->first()?->branch ?? $order->fulfillmentBranch ?? $order->pickupBranch;
+    $consolidationLabel = match ((string) ($order->consolidation_status ?? '')) {
+        'pending_consolidation' => 'Đang chờ gom hàng qua Kho trung tâm',
+        'consolidated' => 'Đã hoàn tất gom hàng',
+        default => 'Không cần gom hàng (xuất trực tiếp)',
+    };
+    $consolidationVariant = match ((string) ($order->consolidation_status ?? '')) {
+        'pending_consolidation' => 'warning',
+        'consolidated' => 'success',
+        default => 'neutral',
+    };
 @endphp
 
 <div class="bs-ad-dashboard-canvas">
@@ -148,7 +162,7 @@
             </x-admin.content-card>
 
             {{-- Giao dịch thanh toán & Xác nhận COD --}}
-            <x-admin.content-card title="Thanh toán &amp; Thu hộ COD" heading-id="order-payments-heading">
+            <x-admin.content-card title="Thanh toán & Thu hộ COD" heading-id="order-payments-heading">
                 <x-slot:headerActions>
                     <span class="bs-ad-status-badge {{ $order->payment_status->badgeClass() }}">
                         {{ $order->payment_status->label() }}
@@ -370,7 +384,7 @@
 
             {{-- Vận đơn giao hàng & Tiếp nhận hoàn kho --}}
             @if (\Illuminate\Support\Facades\Route::has('admin.shipments.store'))
-                <x-admin.content-card title="Vận đơn &amp; Hoàn trả hàng" heading-id="order-shipments-heading">
+                <x-admin.content-card title="Vận đơn & Hoàn trả hàng" heading-id="order-shipments-heading">
                     <x-slot:headerActions>
                         <span class="bs-ad-muted-meta">{{ $orderShipments->count() }} vận đơn · {{ $orderReturns->count() }} phiếu hoàn</span>
                     </x-slot:headerActions>
@@ -915,6 +929,81 @@
                         <p class="text-sm text-[#8E8E93]">
                             Đơn hàng đang ở trạng thái kết thúc (<strong>{{ $order->status->label() }}</strong>), không còn bước chuyển tiếp.
                         </p>
+                    @endif
+                </div>
+            </x-admin.content-card>
+
+            {{-- Thông tin phân bổ chi nhánh & gom hàng --}}
+            <x-admin.content-card title="Phân bổ chi nhánh và thực hiện đơn" heading-id="order-fulfillment-allocation-heading">
+                <div class="bs-ad-card-body">
+                    <dl class="flex flex-col gap-2.5 text-sm">
+                        <div>
+                            <dt class="text-xs text-[#6E6E73]">Hình thức nhận hàng</dt>
+                            <dd class="font-medium text-[#1D1D1F]">{{ $order->fulfillment_method->label() }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-xs text-[#6E6E73]">Chi nhánh phụ trách đơn</dt>
+                            <dd class="font-medium text-[#1D1D1F] break-words">
+                                @if ($responsibleBranch)
+                                    {{ $responsibleBranch->name }} ({{ $responsibleBranch->code }})
+                                @else
+                                    <span class="text-[#6E6E73]">Chưa gán (đang chờ gom hàng)</span>
+                                @endif
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-xs text-[#6E6E73]">Kho xuất hàng</dt>
+                            <dd class="font-medium text-[#1D1D1F] break-words">
+                                @if ($fulfillmentWarehouseBranch)
+                                    {{ $fulfillmentWarehouseBranch->name }} ({{ $fulfillmentWarehouseBranch->code }})
+                                @else
+                                    <span class="text-[#6E6E73]">Chưa xác định kho xuất</span>
+                                @endif
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-xs text-[#6E6E73]">Trạng thái gom hàng</dt>
+                            <dd class="mt-1">
+                                <x-admin.status-badge :variant="$consolidationVariant">
+                                    {{ $consolidationLabel }}
+                                </x-admin.status-badge>
+                            </dd>
+                        </div>
+                        @if ($allocationReason)
+                            <div>
+                                <dt class="text-xs text-[#6E6E73]">Lý do phân bổ</dt>
+                                <dd class="text-xs text-[#1D1D1F] leading-relaxed break-words">{{ $allocationReason }}</dd>
+                            </div>
+                        @endif
+                    </dl>
+
+                    @if ($linkedTransfers->isNotEmpty())
+                        <div class="mt-4 pt-3 border-t border-[#E5E5EA] flex flex-col gap-2">
+                            <div class="text-xs font-semibold text-[#1D1D1F]">
+                                Phiếu điều chuyển liên quan ({{ $linkedTransfers->count() }})
+                            </div>
+                            <ul class="flex flex-col gap-2 text-xs">
+                                @foreach ($linkedTransfers as $transfer)
+                                    <li class="p-2.5 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] flex flex-col gap-1">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            @if (\Illuminate\Support\Facades\Route::has('admin.transfers.show'))
+                                                <a href="{{ route('admin.transfers.show', $transfer) }}" class="font-semibold text-[#1E4D3B] hover:underline">
+                                                    {{ $transfer->transfer_code }}
+                                                </a>
+                                            @else
+                                                <span class="font-semibold text-[#1D1D1F]">{{ $transfer->transfer_code }}</span>
+                                            @endif
+                                            <x-admin.status-badge :variant="$transfer->status->badgeVariant()">
+                                                {{ $transfer->status->label() }}
+                                            </x-admin.status-badge>
+                                        </div>
+                                        <span class="text-[#6E6E73] break-words">
+                                            {{ $transfer->sourceBranch?->name ?? '—' }} → {{ $transfer->destinationBranch?->name ?? '—' }}
+                                        </span>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
                     @endif
                 </div>
             </x-admin.content-card>

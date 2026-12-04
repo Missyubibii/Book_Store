@@ -131,6 +131,9 @@ class WarehouseInventoryService
         }
 
         return DB::transaction(function () use ($editionId): int {
+            $edition = BookEdition::query()->with('book:id,title')->find($editionId);
+            $previousQty = (int) ($edition?->stock_quantity ?? 0);
+
             $projected = (int) (InventoryLot::query()
                 ->where('book_edition_id', $editionId)
                 ->where('remaining_quantity', '>', 0)
@@ -140,6 +143,14 @@ class WarehouseInventoryService
             BookEdition::query()
                 ->where('id', $editionId)
                 ->update(['stock_quantity' => $projected]);
+
+            if ($edition !== null && $projected < $previousQty) {
+                app(\App\Services\Notifications\AdminNotificationService::class)->notifyStockThresholdTransition(
+                    edition: $edition,
+                    previousAvailable: $previousQty,
+                    currentAvailable: $projected,
+                );
+            }
 
             return $projected;
         });
@@ -236,13 +247,43 @@ class WarehouseInventoryService
     }
 
     /**
-     * Tìm địa điểm xuất đơn tốt nhất có thể đáp ứng TRỌN VẸN toàn bộ `$editionQuantities`:
-     * ưu tiên Chi nhánh bán lẻ đang hoạt động trước, sau đó đến Kho trung tâm;
-     * trả về `null` nếu không có điểm đơn lẻ nào đủ (báo hiệu cần gom hàng / `pending_consolidation`).
+     * Tìm địa điểm xuất đơn tốt nhất có thể đáp ứng TRỌN VẸN toàn bộ `$editionQuantities`.
+     *
+     * Giữ chữ ký tương thích ngược; ủy quyền toàn bộ logic xếp hạng tất định cho `resolveBestFulfillmentBranch()`.
      *
      * @param  array<int, int>  $editionQuantities  Map `[book_edition_id => required_quantity]`
      */
     public function findBestFulfillmentBranch(array $editionQuantities): ?int
+    {
+        return $this->resolveBestFulfillmentBranch($editionQuantities)['branch_id'];
+    }
+
+    /**
+     * Xếp hạng tất định chi nhánh bán lẻ xuất đơn tối ưu cho đơn giao hàng tận nơi kèm lý do minh bạch.
+     *
+     * Quy tắc bất biến:
+     * 1. Loại trừ hoàn toàn chi nhánh ngừng hoạt động (`inactive`).
+     * 2. Loại trừ `central_warehouse` khỏi quy kết chi nhánh bán lẻ (chỉ dùng Kho trung tâm khi hệ thống
+     *    chưa có bất kỳ chi nhánh bán lẻ đang hoạt động nào).
+     * 3. Ưu tiên các chi nhánh bán lẻ đang hoạt động có đủ tồn kho khả dụng cho TRỌN VẸN đơn hàng.
+     * 4. Tiêu chí phân định tất định khi nhiều chi nhánh cùng đủ tồn:
+     *    - Tải đơn đang mở thấp hơn (`pending_confirmation`, `confirmed`, `processing`, `shipping`)
+     *    - Tổng tồn khả dụng cho các phiên bản trong đơn cao hơn
+     *    - `branch.id` nhỏ hơn (tất định tuyệt đối)
+     * 5. Nếu không có chi nhánh đơn lẻ nào đáp ứng trọn đơn -> trả về `branch_id = null` để giữ nguyên quy trình gom hàng.
+     *
+     * @param  array<int, int>  $editionQuantities
+     * @return array{
+     *     branch_id: ?int,
+     *     branch_name: ?string,
+     *     reason_code: string,
+     *     reason_label: string,
+     *     candidates_count: int,
+     *     open_orders_count: ?int,
+     *     available_stock_sum: ?int
+     * }
+     */
+    public function resolveBestFulfillmentBranch(array $editionQuantities): array
     {
         $normalized = [];
         foreach ($editionQuantities as $editionId => $qty) {
@@ -254,7 +295,15 @@ class WarehouseInventoryService
         }
 
         if ($normalized === [] || ! Schema::hasTable('inventory_lots')) {
-            return null;
+            return [
+                'branch_id' => null,
+                'branch_name' => null,
+                'reason_code' => 'not_applicable',
+                'reason_label' => 'Đơn hàng chưa có dữ liệu lô tồn kho để phân bổ chi nhánh tự động.',
+                'candidates_count' => 0,
+                'open_orders_count' => null,
+                'available_stock_sum' => null,
+            ];
         }
 
         $editionIds = array_keys($normalized);
@@ -277,28 +326,143 @@ class WarehouseInventoryService
             ->where('status', BranchStatus::Active->value)
             ->where('type', BranchType::RetailBranch->value)
             ->orderBy('id')
-            ->pluck('id');
+            ->get(['id', 'code', 'name']);
 
-        foreach ($retailBranches as $branchId) {
-            $bid = (int) $branchId;
-            if ($this->branchSatisfiesAll($matrix[$bid] ?? [], $normalized)) {
-                return $bid;
+        /** @var list<array{branch: Branch, available_sum: int}> $eligibleRetail */
+        $eligibleRetail = [];
+        foreach ($retailBranches as $branch) {
+            $bid = (int) $branch->id;
+            $branchMatrix = $matrix[$bid] ?? [];
+            if ($this->branchSatisfiesAll($branchMatrix, $normalized)) {
+                $availSum = 0;
+                foreach ($editionIds as $eid) {
+                    $availSum += (int) ($branchMatrix[$eid] ?? 0);
+                }
+                $eligibleRetail[] = [
+                    'branch' => $branch,
+                    'available_sum' => $availSum,
+                ];
             }
         }
 
-        $centralWarehouseId = Branch::query()
+        if ($eligibleRetail !== []) {
+            $eligibleIds = array_map(static fn (array $entry): int => (int) $entry['branch']->id, $eligibleRetail);
+
+            $openOrderCounts = [];
+            if (Schema::hasTable('orders') && Schema::hasColumn('orders', 'fulfillment_branch_id')) {
+                $openOrderCounts = Order::query()
+                    ->whereIn('fulfillment_branch_id', $eligibleIds)
+                    ->whereIn('status', [
+                        OrderStatus::PendingConfirmation->value,
+                        OrderStatus::Confirmed->value,
+                        OrderStatus::Processing->value,
+                        OrderStatus::Shipping->value,
+                    ])
+                    ->selectRaw('fulfillment_branch_id, COUNT(*) as open_count')
+                    ->groupBy('fulfillment_branch_id')
+                    ->pluck('open_count', 'fulfillment_branch_id')
+                    ->map(static fn ($count): int => (int) $count)
+                    ->all();
+            }
+
+            usort($eligibleRetail, static function (array $a, array $b) use ($openOrderCounts): int {
+                $aId = (int) $a['branch']->id;
+                $bId = (int) $b['branch']->id;
+                $aWorkload = $openOrderCounts[$aId] ?? 0;
+                $bWorkload = $openOrderCounts[$bId] ?? 0;
+
+                if ($aWorkload !== $bWorkload) {
+                    return $aWorkload <=> $bWorkload;
+                }
+
+                if ($a['available_sum'] !== $b['available_sum']) {
+                    return $b['available_sum'] <=> $a['available_sum'];
+                }
+
+                return $aId <=> $bId;
+            });
+
+            $winner = $eligibleRetail[0];
+            /** @var Branch $winnerBranch */
+            $winnerBranch = $winner['branch'];
+            $winnerWorkload = $openOrderCounts[(int) $winnerBranch->id] ?? 0;
+            $winnerAvailSum = (int) $winner['available_sum'];
+            $candidatesCount = count($eligibleRetail);
+
+            $reasonLabel = $candidatesCount === 1
+                ? sprintf(
+                    'Phân bổ tự động cho chi nhánh bán lẻ duy nhất đủ tồn kho trọn đơn: %s (%s).',
+                    $winnerBranch->name,
+                    $winnerBranch->code,
+                )
+                : sprintf(
+                    'Phân bổ tự động cho %s (%s) trong %d chi nhánh đủ tồn (tải đơn đang mở: %d đơn, tồn khả dụng các sách trong đơn: %s cuốn).',
+                    $winnerBranch->name,
+                    $winnerBranch->code,
+                    $candidatesCount,
+                    $winnerWorkload,
+                    number_format($winnerAvailSum, 0, ',', '.'),
+                );
+
+            return [
+                'branch_id' => (int) $winnerBranch->id,
+                'branch_name' => (string) $winnerBranch->name,
+                'reason_code' => $candidatesCount === 1 ? 'retail_branch_sole_eligible' : 'retail_branch_ranked_workload_stock',
+                'reason_label' => $reasonLabel,
+                'candidates_count' => $candidatesCount,
+                'open_orders_count' => $winnerWorkload,
+                'available_stock_sum' => $winnerAvailSum,
+            ];
+        }
+
+        // Nếu chưa có chi nhánh bán lẻ đơn lẻ nào đủ tồn kho trọn đơn, kiểm tra Kho trung tâm đang hoạt động.
+        $centralWarehouse = Branch::query()
             ->where('status', BranchStatus::Active->value)
             ->where('type', BranchType::CentralWarehouse->value)
-            ->value('id');
+            ->first(['id', 'code', 'name']);
 
-        if ($centralWarehouseId !== null) {
-            $cid = (int) $centralWarehouseId;
-            if ($this->branchSatisfiesAll($matrix[$cid] ?? [], $normalized)) {
-                return $cid;
+        if ($centralWarehouse !== null) {
+            $cid = (int) $centralWarehouse->id;
+            $centralMatrix = $matrix[$cid] ?? [];
+            if ($this->branchSatisfiesAll($centralMatrix, $normalized)) {
+                $availSum = 0;
+                foreach ($editionIds as $eid) {
+                    $availSum += (int) ($centralMatrix[$eid] ?? 0);
+                }
+
+                return [
+                    'branch_id' => $cid,
+                    'branch_name' => (string) $centralWarehouse->name,
+                    'reason_code' => $retailBranches->isEmpty()
+                        ? 'central_warehouse_fallback_no_retail'
+                        : 'central_warehouse_fallback_no_retail_stock',
+                    'reason_label' => $retailBranches->isEmpty()
+                        ? sprintf(
+                            'Phân bổ dự phòng về %s (%s) do hệ thống chưa có chi nhánh bán lẻ đang hoạt động.',
+                            $centralWarehouse->name,
+                            $centralWarehouse->code,
+                        )
+                        : sprintf(
+                            'Chưa có chi nhánh bán lẻ đơn lẻ nào đủ tồn kho trọn đơn — xuất trực tiếp từ %s (%s).',
+                            $centralWarehouse->name,
+                            $centralWarehouse->code,
+                        ),
+                    'candidates_count' => 1,
+                    'open_orders_count' => null,
+                    'available_stock_sum' => $availSum,
+                ];
             }
         }
 
-        return null;
+        return [
+            'branch_id' => null,
+            'branch_name' => null,
+            'reason_code' => 'consolidation_required',
+            'reason_label' => 'Chưa có chi nhánh bán lẻ đơn lẻ nào đủ tồn kho trọn đơn — chuyển trạng thái chờ gom hàng qua Kho trung tâm.',
+            'candidates_count' => 0,
+            'open_orders_count' => null,
+            'available_stock_sum' => null,
+        ];
     }
 
     /**
@@ -1051,7 +1215,10 @@ class WarehouseInventoryService
                 occurredAt: $now,
             );
 
-            return $transfer->load(['sourceBranch', 'destinationBranch', 'items.bookEdition.book']);
+            $loadedTransfer = $transfer->load(['sourceBranch', 'destinationBranch', 'items.bookEdition.book']);
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyTransferAwaitingApproval($loadedTransfer, $actor);
+
+            return $loadedTransfer;
         });
     }
 
@@ -1392,7 +1559,10 @@ class WarehouseInventoryService
                 occurredAt: $now,
             );
 
-            return $fresh->load(['items.bookEdition.book', 'lotAllocations.sourceLot']);
+            $dispatchedTransfer = $fresh->load(['sourceBranch', 'destinationBranch', 'items.bookEdition.book', 'lotAllocations.sourceLot']);
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyTransferAwaitingReceipt($dispatchedTransfer, $actor);
+
+            return $dispatchedTransfer;
         });
     }
 
@@ -1928,14 +2098,16 @@ class WarehouseInventoryService
     }
 
     /**
-     * Phân trang danh sách lô tồn kho FIFO theo thứ tự tất định `(acquired_at ASC, id ASC)`,
+     * Phân trang danh sách lô tồn kho FIFO (mặc định theo thứ tự FIFO `(acquired_at ASC, id ASC)`,
+     * hỗ trợ `lot_sort = newest` để xem nhanh các lô mới nhập gần nhất),
      * ép phạm vi chi nhánh được phép khi `$accessibleBranchIds !== null`.
      *
      * @param  array{
      *     branch_id?: int|string|null,
      *     lot_search?: string,
      *     lot_origin?: string,
-     *     lot_status?: string
+     *     lot_status?: string,
+     *     lot_sort?: string
      * }  $filters
      * @param  list<int>|null  $accessibleBranchIds
      */
@@ -1956,6 +2128,10 @@ class WarehouseInventoryService
         $lotSearch = trim((string) ($filters['lot_search'] ?? ''));
         $lotOrigin = trim((string) ($filters['lot_origin'] ?? ''));
         $lotStatus = trim((string) ($filters['lot_status'] ?? 'all'));
+        $lotSort = trim((string) ($filters['lot_sort'] ?? 'fifo_asc'));
+        if (! in_array($lotSort, ['fifo_asc', 'newest'], true)) {
+            $lotSort = 'fifo_asc';
+        }
 
         $query = InventoryLot::query()
             ->with([
@@ -2008,11 +2184,233 @@ class WarehouseInventoryService
             default => null,
         };
 
+        if ($lotSort === 'newest') {
+            $query->orderByDesc('acquired_at')->orderByDesc('id');
+        } else {
+            $query->orderBy('acquired_at', 'asc')->orderBy('id', 'asc');
+        }
+
         return $query
-            ->orderBy('acquired_at', 'asc')
-            ->orderBy('id', 'asc')
             ->paginate($perPage, ['*'], $pageName)
             ->withQueryString();
+    }
+
+    /**
+     * Tính tổng số lượng hàng đang cam kết nhập về / đang vận chuyển tới `$destinationBranchId`
+     * theo từng `book_edition_id`, đảm bảo KHÔNG đếm trùng chặng 1 và chặng 2 trong điều chuyển 2 chặng.
+     *
+     * Quy tắc không đếm trùng:
+     * - Chỉ tính các phiếu điều chuyển chưa hoàn tất và chưa hủy (`draft`, `approved`, `in_transit`) có
+     *   `destination_branch_id = $destinationBranchId` VÀ không phải phiếu trung chuyển chặng 1 đang có
+     *   phiếu chặng 2 hoạt động chuyển tiếp đi nơi khác.
+     *
+     * @param  list<int>|null  $editionIds
+     * @return array<int, int>  Map `[book_edition_id => committed_incoming_qty]`
+     */
+    public function getCommittedIncomingUnitsByEdition(int $destinationBranchId, ?array $editionIds = null): array
+    {
+        if (
+            $destinationBranchId <= 0
+            || ! Schema::hasTable('stock_transfers')
+            || ! Schema::hasTable('stock_transfer_items')
+        ) {
+            return [];
+        }
+
+        $activeTransfers = StockTransfer::query()
+            ->where('destination_branch_id', $destinationBranchId)
+            ->whereIn('status', [
+                StockTransferStatus::Draft->value,
+                StockTransferStatus::Approved->value,
+                StockTransferStatus::InTransit->value,
+            ])
+            ->whereDoesntHave('childTransfers', static function (Builder $childQuery): void {
+                $childQuery->where('status', '!=', StockTransferStatus::Cancelled->value);
+            })
+            ->get(['id', 'status']);
+
+        if ($activeTransfers->isEmpty()) {
+            return [];
+        }
+
+        $draftOrApprovedIds = [];
+        $inTransitIds = [];
+        foreach ($activeTransfers as $transfer) {
+            if ($transfer->status === StockTransferStatus::InTransit) {
+                $inTransitIds[] = (int) $transfer->id;
+            } else {
+                $draftOrApprovedIds[] = (int) $transfer->id;
+            }
+        }
+
+        $result = [];
+
+        if ($draftOrApprovedIds !== []) {
+            $plannedRows = StockTransferItem::query()
+                ->whereIn('stock_transfer_id', $draftOrApprovedIds)
+                ->when($editionIds !== null && $editionIds !== [], static fn (Builder $q) => $q->whereIn('book_edition_id', $editionIds))
+                ->selectRaw('book_edition_id, COALESCE(SUM(requested_quantity), 0) as qty')
+                ->groupBy('book_edition_id')
+                ->get();
+
+            foreach ($plannedRows as $row) {
+                $eid = (int) $row->book_edition_id;
+                $result[$eid] = ($result[$eid] ?? 0) + max(0, (int) ($row->qty ?? 0));
+            }
+        }
+
+        if ($inTransitIds !== []) {
+            if (Schema::hasTable('stock_transfer_lot_allocations')) {
+                $allocTransferIds = StockTransferLotAllocation::query()
+                    ->whereIn('stock_transfer_id', $inTransitIds)
+                    ->distinct()
+                    ->pluck('stock_transfer_id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->all();
+
+                if ($allocTransferIds !== []) {
+                    $allocRows = StockTransferLotAllocation::query()
+                        ->whereIn('stock_transfer_id', $allocTransferIds)
+                        ->when($editionIds !== null && $editionIds !== [], static fn (Builder $q) => $q->whereIn('book_edition_id', $editionIds))
+                        ->selectRaw('book_edition_id, COALESCE(SUM(CASE WHEN quantity > received_quantity THEN quantity - received_quantity ELSE 0 END), 0) as qty')
+                        ->groupBy('book_edition_id')
+                        ->get();
+
+                    foreach ($allocRows as $row) {
+                        $eid = (int) $row->book_edition_id;
+                        $result[$eid] = ($result[$eid] ?? 0) + max(0, (int) ($row->qty ?? 0));
+                    }
+                }
+
+                $fallbackInTransitIds = array_values(array_diff($inTransitIds, $allocTransferIds));
+            } else {
+                $fallbackInTransitIds = $inTransitIds;
+            }
+
+            if ($fallbackInTransitIds !== []) {
+                $fallbackRows = StockTransferItem::query()
+                    ->whereIn('stock_transfer_id', $fallbackInTransitIds)
+                    ->when($editionIds !== null && $editionIds !== [], static fn (Builder $q) => $q->whereIn('book_edition_id', $editionIds))
+                    ->selectRaw('book_edition_id, COALESCE(SUM(CASE WHEN dispatched_quantity > received_quantity THEN dispatched_quantity - received_quantity ELSE requested_quantity END), 0) as qty')
+                    ->groupBy('book_edition_id')
+                    ->get();
+
+                foreach ($fallbackRows as $row) {
+                    $eid = (int) $row->book_edition_id;
+                    $result[$eid] = ($result[$eid] ?? 0) + max(0, (int) ($row->qty ?? 0));
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Tổng hợp chỉ số tồn kho và điều chuyển nhập hàng tại một chi nhánh cụ thể
+     * (bao gồm cả các phiên bản sách in chưa có lô nào tại chi nhánh để không bỏ sót đầu sách hết hàng).
+     *
+     * @return array{
+     *     total_editions_in_scope: int,
+     *     physical_units: int,
+     *     available_units: int,
+     *     reserved_units: int,
+     *     out_of_stock_editions: int,
+     *     low_stock_editions: int,
+     *     committed_incoming_units: int,
+     *     pending_transfer_docs: int,
+     *     low_stock_threshold: int
+     * }
+     */
+    public function getBranchInventorySummary(int $branchId, int $lowStockThreshold = OrderInventoryService::LOW_STOCK_THRESHOLD): array
+    {
+        $threshold = max(1, $lowStockThreshold);
+        if (! Schema::hasTable('book_editions')) {
+            return [
+                'total_editions_in_scope' => 0,
+                'physical_units' => 0,
+                'available_units' => 0,
+                'reserved_units' => 0,
+                'out_of_stock_editions' => 0,
+                'low_stock_editions' => 0,
+                'committed_incoming_units' => 0,
+                'pending_transfer_docs' => 0,
+                'low_stock_threshold' => $threshold,
+            ];
+        }
+
+        $totalEditions = (int) BookEdition::query()
+            ->where('format', BookFormat::Printed->value)
+            ->count();
+
+        $physicalUnits = 0;
+        $availableUnits = 0;
+        $reservedUnits = 0;
+        $outOfStockEditions = $totalEditions;
+        $lowStockEditions = 0;
+
+        if ($totalEditions > 0 && Schema::hasTable('inventory_lots')) {
+            $branchLotSummary = InventoryLot::query()
+                ->selectRaw(
+                    'book_edition_id, '
+                    .'COALESCE(SUM(remaining_quantity), 0) as on_hand_qty, '
+                    .'COALESCE(SUM(reserved_quantity), 0) as reserved_qty, '
+                    .'COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty'
+                )
+                ->where('branch_id', $branchId)
+                ->where('remaining_quantity', '>', 0)
+                ->groupBy('book_edition_id');
+
+            $stats = BookEdition::query()
+                ->where('book_editions.format', BookFormat::Printed->value)
+                ->leftJoinSub($branchLotSummary, 'branch_lots', static function ($join): void {
+                    $join->on('branch_lots.book_edition_id', '=', 'book_editions.id');
+                })
+                ->selectRaw(
+                    'COALESCE(SUM(COALESCE(branch_lots.on_hand_qty, 0)), 0) as total_on_hand, '
+                    .'COALESCE(SUM(COALESCE(branch_lots.available_qty, 0)), 0) as total_available, '
+                    .'COALESCE(SUM(COALESCE(branch_lots.reserved_qty, 0)), 0) as total_reserved, '
+                    .'SUM(CASE WHEN COALESCE(branch_lots.available_qty, 0) <= 0 THEN 1 ELSE 0 END) as out_of_stock_count, '
+                    .'SUM(CASE WHEN COALESCE(branch_lots.available_qty, 0) > 0 AND COALESCE(branch_lots.available_qty, 0) <= ? THEN 1 ELSE 0 END) as low_stock_count',
+                    [$threshold],
+                )
+                ->first();
+
+            $physicalUnits = (int) ($stats?->total_on_hand ?? 0);
+            $availableUnits = (int) ($stats?->total_available ?? 0);
+            $reservedUnits = (int) ($stats?->total_reserved ?? 0);
+            $outOfStockEditions = (int) ($stats?->out_of_stock_count ?? 0);
+            $lowStockEditions = (int) ($stats?->low_stock_count ?? 0);
+        }
+
+        $incomingByEdition = $this->getCommittedIncomingUnitsByEdition($branchId);
+        $committedIncomingUnits = array_sum($incomingByEdition);
+
+        $pendingTransferDocs = 0;
+        if (Schema::hasTable('stock_transfers')) {
+            $pendingTransferDocs = (int) StockTransfer::query()
+                ->where(static function (Builder $q) use ($branchId): void {
+                    $q->where('destination_branch_id', $branchId)
+                        ->orWhere('source_branch_id', $branchId);
+                })
+                ->whereIn('status', [
+                    StockTransferStatus::Draft->value,
+                    StockTransferStatus::Approved->value,
+                    StockTransferStatus::InTransit->value,
+                ])
+                ->count();
+        }
+
+        return [
+            'total_editions_in_scope' => $totalEditions,
+            'physical_units' => $physicalUnits,
+            'available_units' => $availableUnits,
+            'reserved_units' => $reservedUnits,
+            'out_of_stock_editions' => $outOfStockEditions,
+            'low_stock_editions' => $lowStockEditions,
+            'committed_incoming_units' => $committedIncomingUnits,
+            'pending_transfer_docs' => $pendingTransferDocs,
+            'low_stock_threshold' => $threshold,
+        ];
     }
 
     /**

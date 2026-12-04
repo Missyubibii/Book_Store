@@ -10,16 +10,20 @@ use App\Enums\StockTransferStatus;
 use App\Exceptions\DomainInvariantException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StockTransferRequest;
+use App\Models\BookCategory;
 use App\Models\BookEdition;
 use App\Models\Branch;
 use App\Models\InventoryLot;
 use App\Models\StockTransfer;
 use App\Services\Authorization\AuthorizationService;
+use App\Services\Inventory\OrderInventoryService;
 use App\Services\Inventory\WarehouseInventoryService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * Điều phối HTTP cho quản trị Điều chuyển tồn kho nội bộ qua Kho trung tâm (Module 08).
@@ -142,13 +146,21 @@ class WarehouseTransferController extends Controller
 
         $centralId = $centralWarehouse !== null ? (int) $centralWarehouse->id : null;
         $canUseTwoLeg = $centralWarehouse !== null && $retailBranches->count() >= 2;
+        $allowedRetailIds = $retailBranches->pluck('id')->map(static fn ($id): int => (int) $id)->all();
 
-        $oldSourceRaw = $request->old('source_branch_id');
-        $oldDestRaw = $request->old('destination_branch_id');
-        $oldSourceId = is_numeric($oldSourceRaw) ? (int) $oldSourceRaw : null;
-        $oldDestId = is_numeric($oldDestRaw) ? (int) $oldDestRaw : null;
+        $oldSourceRaw = $request->old('source_branch_id', $request->query('source_branch_id'));
+        $oldDestRaw = $request->old('destination_branch_id', $request->query('destination_branch_id'));
+        $oldSourceId = is_numeric($oldSourceRaw) && (int) $oldSourceRaw > 0 ? (int) $oldSourceRaw : null;
+        $oldDestId = is_numeric($oldDestRaw) && (int) $oldDestRaw > 0 ? (int) $oldDestRaw : null;
 
-        $oldMode = $request->old('transfer_mode');
+        if ($oldSourceId !== null && $oldSourceId !== $centralId && ! in_array($oldSourceId, $allowedRetailIds, true)) {
+            $oldSourceId = null;
+        }
+        if ($oldDestId !== null && $oldDestId !== $centralId && ! in_array($oldDestId, $allowedRetailIds, true)) {
+            $oldDestId = null;
+        }
+
+        $oldMode = $request->old('transfer_mode', $request->query('transfer_mode'));
         if ($canUseTwoLeg && $oldMode === 'two_leg') {
             $initialMode = 'two_leg';
         } elseif ($canUseTwoLeg && $oldMode !== 'single' && $oldSourceId !== null && $oldDestId !== null && $oldSourceId !== $centralId && $oldDestId !== $centralId) {
@@ -157,10 +169,10 @@ class WarehouseTransferController extends Controller
             $initialMode = 'single';
         }
 
-        $oldDirection = $request->old('transfer_direction');
+        $oldDirection = $request->old('transfer_direction', $request->query('transfer_direction'));
         if (in_array($oldDirection, ['central_to_branch', 'branch_to_central'], true)) {
             $initialDirection = $oldDirection;
-        } elseif ($centralId !== null && $oldDestId === $centralId && $oldSourceId !== $centralId) {
+        } elseif ($centralId !== null && $oldDestId === $centralId && $oldSourceId !== null && $oldSourceId !== $centralId) {
             $initialDirection = 'branch_to_central';
         } else {
             $initialDirection = 'central_to_branch';
@@ -193,23 +205,79 @@ class WarehouseTransferController extends Controller
             : ($initialDirection === 'central_to_branch' ? $initialRetailBranchId : (string) ($centralId ?? ''));
 
         $oldItems = $request->old('items');
-        $initialRows = [];
+        $initialSelectedItems = [];
+        $editionsById = $editions->keyBy('id');
         if (is_array($oldItems)) {
             foreach ($oldItems as $item) {
                 if (! is_array($item)) {
                     continue;
                 }
-                $initialRows[] = [
-                    'book_edition_id' => isset($item['book_edition_id']) ? (string) $item['book_edition_id'] : '',
-                    'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
+                $eid = (int) ($item['book_edition_id'] ?? 0);
+                $qty = max(1, (int) ($item['quantity'] ?? 1));
+                if ($eid <= 0) {
+                    continue;
+                }
+                /** @var BookEdition|null $ed */
+                $ed = $editionsById->get($eid);
+                $sourceAvail = $initialEffectiveSourceId !== ''
+                    ? (int) ($branchStockMap[(int) $initialEffectiveSourceId][$eid] ?? 0)
+                    : 0;
+                $destAvail = $initialEffectiveDestId !== ''
+                    ? (int) ($branchStockMap[(int) $initialEffectiveDestId][$eid] ?? 0)
+                    : 0;
+
+                $initialSelectedItems[] = [
+                    'book_edition_id' => $eid,
+                    'quantity' => $qty,
+                    'title' => $ed?->book?->title ?? 'Phiên bản #'.$eid,
+                    'edition_label' => (string) ($ed?->edition_label ?? ''),
+                    'sku' => (string) ($ed?->sku ?? ''),
+                    'cover_url' => $ed?->book?->coverUrl(),
+                    'source_available' => $sourceAvail,
+                    'dest_available' => $destAvail,
                 ];
             }
-        }
-        if ($initialRows === []) {
-            $initialRows = [
-                ['book_edition_id' => '', 'quantity' => 1],
+        } elseif (($preselectedEditionId = $request->integer('edition_id')) > 0 && $editionsById->has($preselectedEditionId)) {
+            /** @var BookEdition $ed */
+            $ed = $editionsById->get($preselectedEditionId);
+            $sourceAvail = $initialEffectiveSourceId !== ''
+                ? (int) ($branchStockMap[(int) $initialEffectiveSourceId][$preselectedEditionId] ?? 0)
+                : 0;
+            $destAvail = $initialEffectiveDestId !== ''
+                ? (int) ($branchStockMap[(int) $initialEffectiveDestId][$preselectedEditionId] ?? 0)
+                : 0;
+
+            $initialSelectedItems[] = [
+                'book_edition_id' => $preselectedEditionId,
+                'quantity' => 1,
+                'title' => $ed->book?->title ?? 'Phiên bản #'.$preselectedEditionId,
+                'edition_label' => (string) $ed->edition_label,
+                'sku' => (string) $ed->sku,
+                'cover_url' => $ed->book?->coverUrl(),
+                'source_available' => $sourceAvail,
+                'dest_available' => $destAvail,
             ];
         }
+
+        $categories = Schema::hasTable('book_categories')
+            ? BookCategory::query()
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
+
+        $initialGridData = $this->buildInventoryGridPayload(
+            sourceBranchId: $initialEffectiveSourceId !== '' ? (int) $initialEffectiveSourceId : null,
+            destBranchId: $initialEffectiveDestId !== '' ? (int) $initialEffectiveDestId : null,
+            search: '',
+            filter: 'all',
+            categoryId: null,
+            lowStockThreshold: OrderInventoryService::LOW_STOCK_THRESHOLD,
+            targetStock: 10,
+            sort: 'dest_asc',
+            view: 'grid',
+            page: 1,
+        );
 
         $transferFormConfig = [
             'initialMode' => $initialMode,
@@ -228,15 +296,18 @@ class WarehouseTransferController extends Controller
             'initialTwoLegDestId' => $initialTwoLegDestId,
             'singleAction' => route('admin.transfers.store'),
             'twoLegAction' => route('admin.transfers.store-branch-to-branch'),
-            'editions' => $editionCatalog,
-            'branchStockMap' => (object) $branchStockMap,
-            'initialRows' => $initialRows,
+            'inventoryGridUrl' => route('admin.transfers.inventory-grid'),
+            'defaultLowStockThreshold' => OrderInventoryService::LOW_STOCK_THRESHOLD,
+            'defaultTargetStock' => 10,
+            'initialSelectedItems' => $initialSelectedItems,
+            'initialGridData' => $initialGridData,
         ];
 
         return view('admin.transfers.create', [
             'branches' => $branches,
             'retailBranches' => $retailBranches,
             'centralWarehouse' => $centralWarehouse,
+            'categories' => $categories,
             'editions' => $editions,
             'editionCatalog' => $editionCatalog,
             'canUseTwoLeg' => $canUseTwoLeg,
@@ -247,11 +318,80 @@ class WarehouseTransferController extends Controller
             'initialTwoLegDestId' => $initialTwoLegDestId,
             'initialEffectiveSourceId' => $initialEffectiveSourceId,
             'initialEffectiveDestId' => $initialEffectiveDestId,
-            'initialRows' => $initialRows,
+            'initialSelectedItems' => $initialSelectedItems,
+            'initialGridData' => $initialGridData,
             'branchStockMap' => $branchStockMap,
             'transferFormConfig' => $transferFormConfig,
             'defaultLinkedOrderId' => $request->query('linked_order_id'),
         ]);
+    }
+
+    /**
+     * API JSON phục vụ lưới so sánh tồn kho kho xuất ↔ kho nhận trên trang lập phiếu điều chuyển.
+     *
+     * Entry point: GET /quan-tri/dieu-chuyen/ton-kho (`admin.transfers.inventory-grid`)
+     */
+    public function inventoryGrid(Request $request): JsonResponse
+    {
+        $accessibleBranchIds = $this->ensureCanAccessCommerceTransfers($request);
+        $hasNetworkScope = $accessibleBranchIds === null
+            || $this->authorization->isEffectiveSuperAdmin($request->user())
+            || $this->authorization->canAccessCentralWarehouse($request->user());
+
+        $sourceRaw = $request->query('source_branch_id');
+        $destRaw = $request->query('destination_branch_id');
+        $sourceBranchId = is_numeric($sourceRaw) && (int) $sourceRaw > 0 ? (int) $sourceRaw : null;
+        $destBranchId = is_numeric($destRaw) && (int) $destRaw > 0 ? (int) $destRaw : null;
+
+        if (! $hasNetworkScope && $accessibleBranchIds !== null) {
+            $centralId = $this->warehouseService->findActiveCentralWarehouseId();
+            $allowed = array_values(array_unique(array_filter(array_merge($accessibleBranchIds, [$centralId]))));
+            if ($sourceBranchId !== null && ! in_array($sourceBranchId, $allowed, true)) {
+                abort(403, 'Bạn không có quyền truy vấn tồn kho của kho xuất này.');
+            }
+            if ($destBranchId !== null && ! in_array($destBranchId, $allowed, true)) {
+                abort(403, 'Bạn không có quyền truy vấn tồn kho của kho nhận này.');
+            }
+        }
+
+        $search = trim((string) $request->query('search', ''));
+        $filter = trim((string) $request->query('filter', 'all'));
+        if (! in_array($filter, ['all', 'out_of_stock', 'low_stock', 'in_stock', 'can_replenish'], true)) {
+            $filter = 'all';
+        }
+
+        $categoryRaw = $request->query('category_id');
+        $categoryId = is_numeric($categoryRaw) && (int) $categoryRaw > 0 ? (int) $categoryRaw : null;
+
+        $lowStockThreshold = max(1, min(1000, (int) $request->query('low_stock_threshold', OrderInventoryService::LOW_STOCK_THRESHOLD)));
+        $targetStock = max(1, min(10000, (int) $request->query('target_stock', 10)));
+
+        $sort = trim((string) $request->query('sort', 'dest_asc'));
+        if (! in_array($sort, ['dest_asc', 'dest_desc', 'source_desc', 'source_asc', 'title_asc', 'title_desc', 'shortage_desc'], true)) {
+            $sort = 'dest_asc';
+        }
+
+        $view = trim((string) $request->query('view', 'grid'));
+        if (! in_array($view, ['grid', 'table'], true)) {
+            $view = 'grid';
+        }
+
+        $page = max(1, (int) $request->query('page', 1));
+
+        return response()->json(
+            $this->buildInventoryGridPayload(
+                sourceBranchId: $sourceBranchId,
+                destBranchId: $destBranchId,
+                search: $search,
+                filter: $filter,
+                categoryId: $categoryId,
+                lowStockThreshold: $lowStockThreshold,
+                targetStock: $targetStock,
+                sort: $sort,
+                view: $view,
+                page: $page,
+            ),
+        );
     }
 
     /**
@@ -481,6 +621,228 @@ class WarehouseTransferController extends Controller
         } catch (DomainInvariantException $exception) {
             return redirect()->back()->with('error', $exception->getMessage());
         }
+    }
+
+    /**
+     * Tổng hợp dữ liệu lưới tồn kho kho xuất ↔ kho nhận, tìm kiếm tiếng Việt có/không dấu,
+     * lọc trạng thái tồn, tính hàng đang nhập về (không đếm trùng 2 chặng) và gợi ý bổ sung tất định.
+     *
+     * @return array{
+     *     meta: array<string, mixed>,
+     *     items: list<array<string, mixed>>,
+     *     replenish_suggestions: list<array<string, mixed>>
+     * }
+     */
+    private function buildInventoryGridPayload(
+        ?int $sourceBranchId,
+        ?int $destBranchId,
+        string $search,
+        string $filter,
+        ?int $categoryId,
+        int $lowStockThreshold,
+        int $targetStock,
+        string $sort,
+        string $view,
+        int $page,
+    ): array {
+        $perPage = $view === 'table' ? 7 : 12;
+
+        $editionsQuery = BookEdition::query()
+            ->with(['book.authors:id,name', 'book.categories:id,name'])
+            ->where('format', BookFormat::Printed->value);
+
+        if ($categoryId !== null && Schema::hasTable('book_category')) {
+            $editionsQuery->whereHas('book.categories', static fn ($q) => $q->where('book_categories.id', $categoryId));
+        }
+
+        $editions = $editionsQuery
+            ->orderBy('book_id')
+            ->orderBy('id')
+            ->get(['id', 'book_id', 'edition_label', 'sku', 'isbn', 'stock_quantity']);
+
+        $sourceStats = [];
+        $destStats = [];
+
+        if (Schema::hasTable('inventory_lots') && $editions->isNotEmpty()) {
+            $branchIds = array_values(array_unique(array_filter([$sourceBranchId, $destBranchId])));
+            if ($branchIds !== []) {
+                $lotRows = InventoryLot::query()
+                    ->whereIn('branch_id', $branchIds)
+                    ->where('remaining_quantity', '>', 0)
+                    ->selectRaw(
+                        'branch_id, book_edition_id, '
+                        .'COALESCE(SUM(remaining_quantity), 0) as on_hand_qty, '
+                        .'COALESCE(SUM(reserved_quantity), 0) as reserved_qty, '
+                        .'COALESCE(SUM(CASE WHEN remaining_quantity > reserved_quantity THEN remaining_quantity - reserved_quantity ELSE 0 END), 0) as available_qty'
+                    )
+                    ->groupBy('branch_id', 'book_edition_id')
+                    ->get();
+
+                foreach ($lotRows as $row) {
+                    $bid = (int) $row->branch_id;
+                    $eid = (int) $row->book_edition_id;
+                    $entry = [
+                        'on_hand' => (int) ($row->on_hand_qty ?? 0),
+                        'reserved' => (int) ($row->reserved_qty ?? 0),
+                        'available' => (int) ($row->available_qty ?? 0),
+                    ];
+                    if ($sourceBranchId !== null && $bid === $sourceBranchId) {
+                        $sourceStats[$eid] = $entry;
+                    }
+                    if ($destBranchId !== null && $bid === $destBranchId) {
+                        $destStats[$eid] = $entry;
+                    }
+                }
+            }
+        }
+
+        $incomingByEdition = $destBranchId !== null
+            ? $this->warehouseService->getCommittedIncomingUnitsByEdition($destBranchId)
+            : [];
+
+        $needleLower = mb_strtolower($search, 'UTF-8');
+        $needleAscii = $search !== '' ? strtolower(Str::ascii($search)) : '';
+
+        $records = [];
+        foreach ($editions as $edition) {
+            $eid = (int) $edition->id;
+            $book = $edition->book;
+            $title = (string) ($book?->title ?? 'Tác phẩm #'.$edition->book_id);
+            $authors = $book && $book->authors->isNotEmpty()
+                ? $book->authors->pluck('name')->implode(', ')
+                : '';
+            $editionLabel = (string) $edition->edition_label;
+            $sku = (string) $edition->sku;
+            $isbn = (string) ($edition->isbn ?? '');
+
+            if ($search !== '') {
+                $haystack = $title.' '.$authors.' '.$editionLabel.' '.$sku.' '.$isbn;
+                $haystackLower = mb_strtolower($haystack, 'UTF-8');
+                $haystackAscii = strtolower(Str::ascii($haystack));
+                if (
+                    ! str_contains($haystackLower, $needleLower)
+                    && ($needleAscii === '' || ! str_contains($haystackAscii, $needleAscii))
+                ) {
+                    continue;
+                }
+            }
+
+            $sourceAvail = (int) ($sourceStats[$eid]['available'] ?? 0);
+            $destAvail = (int) ($destStats[$eid]['available'] ?? 0);
+            $destOnHand = (int) ($destStats[$eid]['on_hand'] ?? 0);
+            $destReserved = (int) ($destStats[$eid]['reserved'] ?? 0);
+            $committedIncoming = (int) ($incomingByEdition[$eid] ?? 0);
+
+            $destStatus = match (true) {
+                $destAvail <= 0 => 'out_of_stock',
+                $destAvail <= $lowStockThreshold => 'low_stock',
+                default => 'in_stock',
+            };
+            $destStatusLabel = match ($destStatus) {
+                'out_of_stock' => 'Hết hàng',
+                'low_stock' => 'Sắp hết',
+                default => 'Còn hàng',
+            };
+
+            $shortage = max(0, $targetStock - $destAvail - $committedIncoming);
+            $suggestedQty = min($sourceAvail, $shortage);
+
+            $passesFilter = match ($filter) {
+                'out_of_stock' => $destAvail <= 0,
+                'low_stock' => $destAvail > 0 && $destAvail <= $lowStockThreshold,
+                'in_stock' => $destAvail > $lowStockThreshold,
+                'can_replenish' => $suggestedQty > 0,
+                default => true,
+            };
+
+            if (! $passesFilter) {
+                continue;
+            }
+
+            $records[] = [
+                'id' => $eid,
+                'book_id' => (int) $edition->book_id,
+                'title' => $title,
+                'authors' => $authors,
+                'edition_label' => $editionLabel,
+                'sku' => $sku,
+                'isbn' => $isbn,
+                'cover_url' => $book?->coverUrl(),
+                'source_available' => $sourceAvail,
+                'dest_available' => $destAvail,
+                'dest_on_hand' => $destOnHand,
+                'dest_reserved' => $destReserved,
+                'committed_incoming' => $committedIncoming,
+                'dest_status' => $destStatus,
+                'dest_status_label' => $destStatusLabel,
+                'shortage' => $shortage,
+                'suggested_qty' => $suggestedQty,
+                'title_sort' => mb_strtolower($title, 'UTF-8'),
+            ];
+        }
+
+        usort($records, static function (array $a, array $b) use ($sort): int {
+            $cmp = match ($sort) {
+                'dest_desc' => $b['dest_available'] <=> $a['dest_available'],
+                'source_desc' => $b['source_available'] <=> $a['source_available'],
+                'source_asc' => $a['source_available'] <=> $b['source_available'],
+                'title_asc' => strcmp($a['title_sort'], $b['title_sort']),
+                'title_desc' => strcmp($b['title_sort'], $a['title_sort']),
+                'shortage_desc' => ($b['suggested_qty'] <=> $a['suggested_qty']) ?: ($b['shortage'] <=> $a['shortage']),
+                default => ($a['dest_available'] <=> $b['dest_available']) ?: ($b['source_available'] <=> $a['source_available']),
+            };
+
+            return $cmp !== 0 ? $cmp : ($a['id'] <=> $b['id']);
+        });
+
+        $replenishSuggestions = [];
+        foreach ($records as $rec) {
+            if ($rec['suggested_qty'] > 0) {
+                $replenishSuggestions[] = [
+                    'book_edition_id' => $rec['id'],
+                    'quantity' => $rec['suggested_qty'],
+                    'title' => $rec['title'],
+                    'edition_label' => $rec['edition_label'],
+                    'sku' => $rec['sku'],
+                    'cover_url' => $rec['cover_url'],
+                    'source_available' => $rec['source_available'],
+                    'dest_available' => $rec['dest_available'],
+                ];
+                if (count($replenishSuggestions) >= 200) {
+                    break;
+                }
+            }
+        }
+
+        $total = count($records);
+        $lastPage = max(1, (int) ceil($total / $perPage));
+        $currentPage = min($page, $lastPage);
+        $offset = ($currentPage - 1) * $perPage;
+        $pageItems = array_map(
+            static function (array $rec): array {
+                unset($rec['title_sort']);
+
+                return $rec;
+            },
+            array_slice($records, $offset, $perPage),
+        );
+
+        return [
+            'meta' => [
+                'page' => $currentPage,
+                'per_page' => $perPage,
+                'total' => $total,
+                'last_page' => $lastPage,
+                'view' => $view,
+                'low_stock_threshold' => $lowStockThreshold,
+                'target_stock' => $targetStock,
+                'source_branch_id' => $sourceBranchId,
+                'destination_branch_id' => $destBranchId,
+                'suggestions_count' => count($replenishSuggestions),
+            ],
+            'items' => array_values($pageItems),
+            'replenish_suggestions' => $replenishSuggestions,
+        ];
     }
 
     /**

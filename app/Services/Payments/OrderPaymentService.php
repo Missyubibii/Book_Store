@@ -174,8 +174,11 @@ class OrderPaymentService
 
             $order->refresh();
 
+            $refreshedPayment = $payment->refresh();
+            app(\App\Services\Notifications\AdminNotificationService::class)->notifyCodAwaitingReconciliation($freshOrder, $refreshedPayment, $actor);
+
             return [
-                'payment' => $payment->refresh(),
+                'payment' => $refreshedPayment,
                 'already_paid' => false,
             ];
         });

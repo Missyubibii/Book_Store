@@ -1,0 +1,423 @@
+/* ==========================================================================
+   Book_Store — Liquid White: Lưới tồn kho Điều chuyển & Chi tiết Chi nhánh
+   Đáp ứng liên tục 320px -> 1920px+ và phóng đại 200%, không tràn ngang.
+   ========================================================================== */
+
+.bs-tg-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.875rem;
+    border: 1px solid #E5E5EA;
+    border-radius: 14px;
+    background: #F5F5F7;
+}
+
+.bs-tg-toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.625rem;
+    min-width: 0;
+}
+
+.bs-tg-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+    flex: 1 1 160px;
+}
+
+.bs-tg-field-search {
+    flex: 2 1 240px;
+}
+
+.bs-tg-field-num {
+    flex: 0 1 130px;
+    min-width: 112px;
+}
+
+.bs-tg-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #6E6E73;
+    overflow-wrap: break-word;
+}
+
+.bs-tg-input,
+.bs-tg-select {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    font-size: 1rem;
+    line-height: 1.4;
+    color: #1D1D1F;
+    background: #FFFFFF;
+    border: 1px solid #E5E5EA;
+    border-radius: 10px;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.bs-tg-input:focus,
+.bs-tg-select:focus {
+    outline: none;
+    border-color: #1E4D3B;
+    box-shadow: 0 0 0 3px rgba(30, 77, 59, 0.14);
+}
+
+.bs-tg-view-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border: 1px solid #E5E5EA;
+    border-radius: 10px;
+    background: #FFFFFF;
+    min-height: 44px;
+}
+
+.bs-tg-view-btn {
+    min-height: 38px;
+    min-width: 44px;
+    padding: 0.375rem 0.75rem;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #6E6E73;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bs-tg-view-btn.is-active {
+    background: #1E4D3B;
+    color: #FFFFFF;
+}
+
+.bs-tg-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: #6E6E73;
+}
+
+/* Lưới thẻ sách đáp ứng liên tục */
+.bs-tg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 275px), 1fr));
+    gap: 0.875rem;
+    min-width: 0;
+}
+
+.bs-tg-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.875rem;
+    border: 1px solid #E5E5EA;
+    border-radius: 14px;
+    background: #FFFFFF;
+    min-width: 0;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.bs-tg-card:hover {
+    border-color: #C6DFD1;
+    box-shadow: 0 4px 14px rgba(29, 29, 31, 0.05);
+}
+
+.bs-tg-card.is-selected {
+    border-color: #1E4D3B;
+    box-shadow: 0 0 0 2px rgba(30, 77, 59, 0.14);
+}
+
+.bs-tg-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.bs-tg-cover {
+    width: 48px;
+    height: 68px;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: #F5F5F7;
+    border: 1px solid #E5E5EA;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #1E4D3B;
+}
+
+.bs-tg-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.bs-tg-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.bs-tg-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: #1D1D1F;
+    line-height: 1.35;
+    overflow-wrap: break-word;
+}
+
+.bs-tg-sub {
+    font-size: 0.75rem;
+    color: #6E6E73;
+    overflow-wrap: break-word;
+}
+
+.bs-tg-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.625rem;
+    border-radius: 10px;
+    background: #F5F5F7;
+}
+
+.bs-tg-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+}
+
+.bs-tg-metric-label {
+    font-size: 0.7rem;
+    color: #6E6E73;
+    overflow-wrap: break-word;
+}
+
+.bs-tg-metric-value {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: #1D1D1F;
+}
+
+.bs-tg-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.175rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    width: fit-content;
+}
+
+.bs-tg-badge-out {
+    background: #FEF3F2;
+    color: #B42318;
+    border: 1px solid #FECDCA;
+}
+
+.bs-tg-badge-low {
+    background: #FFFAEB;
+    color: #B54708;
+    border: 1px solid #FEDF89;
+}
+
+.bs-tg-badge-ok {
+    background: #F0FDF4;
+    color: #157F3B;
+    border: 1px solid #BBF7D0;
+}
+
+.bs-tg-card-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid #E5E5EA;
+}
+
+.bs-tg-qty-input {
+    width: 84px;
+    min-height: 44px;
+    padding: 0.375rem 0.5rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #1D1D1F;
+    border: 1px solid #E5E5EA;
+    border-radius: 10px;
+    background: #FFFFFF;
+    text-align: center;
+}
+
+.bs-tg-qty-input:focus {
+    outline: none;
+    border-color: #1E4D3B;
+    box-shadow: 0 0 0 3px rgba(30, 77, 59, 0.14);
+}
+
+.bs-tg-action-btn {
+    min-height: 44px;
+    padding: 0.5rem 0.875rem;
+    border-radius: 10px;
+    border: 1px solid #1E4D3B;
+    background: #1E4D3B;
+    color: #FFFFFF;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.bs-tg-action-btn:hover:not(:disabled) {
+    background: #173C2E;
+}
+
+.bs-tg-action-btn.is-secondary {
+    background: #FFFFFF;
+    color: #1E4D3B;
+}
+
+.bs-tg-action-btn.is-danger {
+    background: #FEF3F2;
+    color: #B42318;
+    border-color: #FECDCA;
+}
+
+.bs-tg-action-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+/* Bảng gọn (Table view toggle) */
+.bs-tg-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid #E5E5EA;
+    border-radius: 12px;
+    background: #FFFFFF;
+}
+
+.bs-tg-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+
+.bs-tg-table th,
+.bs-tg-table td {
+    padding: 0.65rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid #E5E5EA;
+    vertical-align: middle;
+}
+
+.bs-tg-table th {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: #6E6E73;
+    background: #F5F5F7;
+}
+
+/* Khu vực danh sách sách đã chọn */
+.bs-tg-selected-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    border: 1px solid #E5E5EA;
+    border-radius: 14px;
+    background: #F5F5F7;
+}
+
+.bs-tg-selected-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid #E5E5EA;
+    border-radius: 12px;
+    background: #FFFFFF;
+}
+
+.bs-tg-selected-item.is-invalid {
+    border-color: #FECDCA;
+    background: #FEF3F2;
+}
+
+.bs-tg-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-top: 0.5rem;
+}
+
+.bs-tg-page-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+/* Tabs chi tiết chi nhánh */
+.bs-br-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.375rem;
+    border: 1px solid #E5E5EA;
+    border-radius: 14px;
+    background: #F5F5F7;
+}
+
+.bs-br-tab-btn {
+    min-height: 44px;
+    padding: 0.5rem 0.95rem;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #6E6E73;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.bs-br-tab-btn:hover {
+    color: #1D1D1F;
+    background: #ECECF0;
+}
+
+.bs-br-tab-btn.is-active {
+    background: #FFFFFF;
+    color: #1E4D3B;
+    border-color: #E5E5EA;
+    box-shadow: 0 1px 3px rgba(29, 29, 31, 0.06);
+}

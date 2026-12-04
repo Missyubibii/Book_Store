@@ -17,6 +17,29 @@
     $statusConfirmHasErrors = ! $isEditSubmission && ($errors->has('confirmed') || $errors->has('reason') || $errors->has('status'));
     $nextStatus = $branch->isActive() ? \App\Enums\BranchStatus::Inactive : \App\Enums\BranchStatus::Active;
     $activeStaffAssignmentsCount = $branchAssignments->where('status', \App\Enums\BranchAssignmentStatus::Active)->count();
+    $activeTab = $activeTab ?? 'overview';
+    if ($isEditSubmission || $statusConfirmHasErrors) {
+        $activeTab = 'overview';
+    }
+    $invSummary = $branchInventorySummary ?? [
+        'total_editions_in_scope' => 0,
+        'physical_units' => 0,
+        'available_units' => 0,
+        'reserved_units' => 0,
+        'out_of_stock_editions' => 0,
+        'low_stock_editions' => 0,
+        'committed_incoming_units' => 0,
+        'pending_transfer_docs' => 0,
+        'low_stock_threshold' => 5,
+    ];
+    $invFilters = $invFilters ?? ['inv_search' => '', 'inv_status' => 'all', 'inv_sort' => 'stock_asc'];
+    $branchIncomingByEdition = $branchIncomingByEdition ?? [];
+    $branchTransfers = $branchTransfers ?? collect();
+    $centralWarehouseId = $centralWarehouseId ?? null;
+    $canCreateTransfer = (bool) ($canCreateTransfer ?? false);
+    $replenishUrl = ($canCreateTransfer && $centralWarehouseId !== null && \Illuminate\Support\Facades\Route::has('admin.transfers.create'))
+        ? route('admin.transfers.create', ['source_branch_id' => $centralWarehouseId, 'destination_branch_id' => $branch->id])
+        : null;
 @endphp
 
 <div class="bs-ad-dashboard-canvas">
@@ -44,14 +67,171 @@
                 <x-admin.status-badge variant="danger">{{ $branch->status->label() }}</x-admin.status-badge>
             @endif
 
-            @if ($canViewGlobalAuditLogs)
-                <a href="{{ route('admin.audit-logs.index', ['branch_id' => $branch->id]) }}" class="bs-ad-btn-outline">
-                    Xem tất cả lịch sử
-                </a>
+            @if ($replenishUrl)
+                <x-admin.button variant="primary" size="sm" :href="$replenishUrl">
+                    Bổ sung hàng
+                </x-admin.button>
             @endif
-            <a href="{{ route('admin.branches.index') }}" class="bs-ad-btn-outline">Quay lại danh sách</a>
+
+            @if ($canViewGlobalAuditLogs)
+                <x-admin.button variant="secondary" size="sm" :href="route('admin.audit-logs.index', ['branch_id' => $branch->id])">
+                    Xem tất cả lịch sử
+                </x-admin.button>
+            @endif
+            <x-admin.button variant="secondary" size="sm" :href="route('admin.branches.index')">
+                Quay lại danh sách
+            </x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
+
+    {{-- ==================== THANH CHUYỂN TAB CHI TIẾT CHI NHÁNH ==================== --}}
+    <nav class="bs-br-tabs" role="tablist" aria-label="Các mục thông tin chi nhánh" data-branch-detail-tabs>
+        <a
+            href="{{ route('admin.branches.show', ['branch' => $branch, 'tab' => 'overview']) }}"
+            role="tab"
+            aria-selected="{{ $activeTab === 'overview' ? 'true' : 'false' }}"
+            data-branch-tab-btn="overview"
+            class="bs-br-tab-btn {{ $activeTab === 'overview' ? 'is-active' : '' }}"
+        >
+            Tổng quan
+        </a>
+        <a
+            href="{{ route('admin.branches.show', ['branch' => $branch, 'tab' => 'inventory']) }}"
+            role="tab"
+            aria-selected="{{ $activeTab === 'inventory' ? 'true' : 'false' }}"
+            data-branch-tab-btn="inventory"
+            class="bs-br-tab-btn {{ $activeTab === 'inventory' ? 'is-active' : '' }}"
+        >
+            Tồn kho ({{ number_format((int) $invSummary['available_units'], 0, ',', '.') }})
+        </a>
+        <a
+            href="{{ route('admin.branches.show', ['branch' => $branch, 'tab' => 'replenishment']) }}"
+            role="tab"
+            aria-selected="{{ $activeTab === 'replenishment' ? 'true' : 'false' }}"
+            data-branch-tab-btn="replenishment"
+            class="bs-br-tab-btn {{ $activeTab === 'replenishment' ? 'is-active' : '' }}"
+        >
+            Bổ sung hàng và điều chuyển ({{ number_format((int) $invSummary['pending_transfer_docs'], 0, ',', '.') }})
+        </a>
+        <a
+            href="{{ route('admin.branches.show', ['branch' => $branch, 'tab' => 'staff']) }}"
+            role="tab"
+            aria-selected="{{ $activeTab === 'staff' ? 'true' : 'false' }}"
+            data-branch-tab-btn="staff"
+            class="bs-br-tab-btn {{ $activeTab === 'staff' ? 'is-active' : '' }}"
+        >
+            Nhân sự ({{ number_format($activeStaffAssignmentsCount, 0, ',', '.') }})
+        </a>
+        <a
+            href="{{ route('admin.branches.show', ['branch' => $branch, 'tab' => 'audit']) }}"
+            role="tab"
+            aria-selected="{{ $activeTab === 'audit' ? 'true' : 'false' }}"
+            data-branch-tab-btn="audit"
+            class="bs-br-tab-btn {{ $activeTab === 'audit' ? 'is-active' : '' }}"
+        >
+            Lịch sử hoạt động
+        </a>
+    </nav>
+
+    {{-- ==================== TAB 1: TỔNG QUAN ==================== --}}
+    <div
+        data-branch-tab-panel="overview"
+        class="flex flex-col gap-5 {{ $activeTab === 'overview' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'overview' ? 'false' : 'true' }}"
+    >
+    {{-- ==================== KPI TỒN KHO & VẬN HÀNH CHI NHÁNH ==================== --}}
+    <div class="bs-ad-kpi-grid" aria-label="Chỉ số tồn kho và điều chuyển tại chi nhánh">
+        <x-admin.kpi-card
+            label="Phiên bản sách in"
+            :value="number_format((int) $invSummary['total_editions_in_scope'], 0, ',', '.')"
+            :subtext="'Hết hàng: '.number_format((int) $invSummary['out_of_stock_editions'], 0, ',', '.').' · Sắp hết: '.number_format((int) $invSummary['low_stock_editions'], 0, ',', '.')"
+            variant="blue"
+        />
+        <x-admin.kpi-card
+            label="Tồn khả dụng tại chi nhánh"
+            :value="number_format((int) $invSummary['available_units'], 0, ',', '.')"
+            :subtext="'Tồn vật lý: '.number_format((int) $invSummary['physical_units'], 0, ',', '.').' · Giữ chỗ: '.number_format((int) $invSummary['reserved_units'], 0, ',', '.')"
+            variant="green"
+        />
+        <x-admin.kpi-card
+            label="Đầu sách hết hàng"
+            :value="number_format((int) $invSummary['out_of_stock_editions'], 0, ',', '.')"
+            :subtext="'Gồm cả phiên bản chưa có lô tại '.$branch->code"
+            variant="purple"
+        />
+        <x-admin.kpi-card
+            label="Hàng đang nhập về"
+            :value="number_format((int) $invSummary['committed_incoming_units'], 0, ',', '.')"
+            :subtext="number_format((int) $invSummary['pending_transfer_docs'], 0, ',', '.').' phiếu điều chuyển đang mở'"
+            variant="amber"
+        />
+    </div>
+
+    {{-- ==================== SÁCH CẦN BỔ SUNG TỪ KHO TRUNG TÂM ==================== --}}
+    @if (isset($replenishmentCandidates) && $replenishmentCandidates->isNotEmpty())
+        <x-admin.content-card title="Sách cần bổ sung" heading-id="branch-needs-replenishment-heading">
+            <x-slot:actions>
+                @if ($replenishUrl)
+                    <x-admin.button variant="primary" size="sm" :href="$replenishUrl">
+                        Tạo phiếu điều chuyển từ kho trung tâm
+                    </x-admin.button>
+                @endif
+            </x-slot:actions>
+            <x-admin.data-table>
+                <thead>
+                    <tr>
+                        <th>PHIÊN BẢN SÁCH</th>
+                        <th>TỒN CHI NHÁNH</th>
+                        <th>KHO TRUNG TÂM KHẢ DỤNG</th>
+                        <th>ĐANG CHUYỂN ĐẾN</th>
+                        <th>ĐỀ XUẤT BỔ SUNG</th>
+                        <th class="bs-ad-th-action">THAO TÁC</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($replenishmentCandidates as $item)
+                        @php
+                            $ed = $item['edition'];
+                            $rowReplenishUrl = ($canCreateTransfer && $centralWarehouseId !== null && \Illuminate\Support\Facades\Route::has('admin.transfers.create'))
+                                ? route('admin.transfers.create', [
+                                    'source_branch_id' => $centralWarehouseId,
+                                    'destination_branch_id' => $branch->id,
+                                    'edition_id' => $ed->id,
+                                ])
+                                : null;
+                        @endphp
+                        <tr>
+                            <td>
+                                <div class="bs-ad-branch-cell">
+                                    <span class="bs-ad-user-name">{{ $ed->book?->title ?? 'Phiên bản #' . $ed->id }}</span>
+                                    <span class="bs-ad-muted-meta">{{ $ed->edition_label }} · SKU: {{ $ed->sku }}</span>
+                                </div>
+                            </td>
+                            <td>
+                                @if ($item['branch_available'] === 0)
+                                    <x-admin.status-badge variant="danger">0 cuốn · Hết hàng</x-admin.status-badge>
+                                @else
+                                    <x-admin.status-badge variant="warning">{{ number_format($item['branch_available'], 0, ',', '.') }} cuốn · Sắp hết</x-admin.status-badge>
+                                @endif
+                            </td>
+                            <td>{{ number_format($item['central_available'], 0, ',', '.') }} cuốn</td>
+                            <td>{{ number_format($item['incoming_qty'], 0, ',', '.') }} cuốn</td>
+                            <td><strong>{{ number_format($item['suggested_qty'], 0, ',', '.') }} cuốn</strong></td>
+                            <td class="bs-ad-td-action">
+                                @if ($rowReplenishUrl)
+                                    <x-admin.button variant="secondary" size="sm" :href="$rowReplenishUrl">
+                                        Bổ sung hàng
+                                    </x-admin.button>
+                                @else
+                                    <span class="bs-ad-muted-meta">—</span>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </x-admin.data-table>
+        </x-admin.content-card>
+    @endif
 
     {{-- ==================== 2. 4 KPI SUMMARY CARDS ==================== --}}
     <div class="bs-ad-kpi-grid" aria-label="Thông số định danh bất biến">
@@ -257,6 +437,164 @@
     </x-admin.collapsible-section>
 
     {{-- ==================== 4. STAFF ASSIGNMENTS SECTION ==================== --}}
+    </div> {{-- Đóng TAB 1: TỔNG QUAN (phần hành chính) — phần trạng thái bên dưới sẽ chuyển vào overview --}}
+
+    {{-- ==================== TAB 2: TỒN KHO CHI NHÁNH ==================== --}}
+    <div
+        data-branch-tab-panel="inventory"
+        class="flex flex-col gap-5 {{ $activeTab === 'inventory' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'inventory' ? 'false' : 'true' }}"
+    >
+        <x-admin.content-card title="Tồn kho sách in tại {{ $branch->name }}" heading-id="branch-inventory-heading">
+            <x-slot:headerActions>
+                @if ($replenishUrl)
+                    <x-admin.button variant="primary" size="sm" :href="$replenishUrl">
+                        Bổ sung hàng
+                    </x-admin.button>
+                @endif
+            </x-slot:headerActions>
+
+            <x-admin.filter-toolbar :action="route('admin.branches.show', $branch)">
+                <input type="hidden" name="tab" value="inventory">
+                <x-admin.search-field
+                    id="branch-inv-search"
+                    name="inv_search"
+                    :value="$invFilters['inv_search']"
+                    label="Tìm sách tại chi nhánh"
+                    placeholder="Tên sách, tác giả, SKU hoặc ISBN..."
+                />
+                <x-admin.filter-select id="branch-inv-status" name="inv_status" label="Tình trạng tồn kho">
+                    <option value="all" @selected($invFilters['inv_status'] === 'all')>Tất cả trạng thái</option>
+                    <option value="out_of_stock" @selected($invFilters['inv_status'] === 'out_of_stock')>Hết hàng (0 cuốn)</option>
+                    <option value="low_stock" @selected($invFilters['inv_status'] === 'low_stock')>Sắp hết hàng</option>
+                    <option value="in_stock" @selected($invFilters['inv_status'] === 'in_stock')>Còn hàng</option>
+                </x-admin.filter-select>
+                <x-admin.filter-select id="branch-inv-sort" name="inv_sort" label="Sắp xếp">
+                    <option value="stock_asc" @selected($invFilters['inv_sort'] === 'stock_asc')>Tồn kho tăng dần</option>
+                    <option value="stock_desc" @selected($invFilters['inv_sort'] === 'stock_desc')>Tồn kho giảm dần</option>
+                    <option value="updated_desc" @selected($invFilters['inv_sort'] === 'updated_desc')>Mới cập nhật gần nhất</option>
+                    <option value="title_asc" @selected($invFilters['inv_sort'] === 'title_asc')>Tên sách A → Z</option>
+                </x-admin.filter-select>
+                <x-admin.button type="submit" variant="primary" size="sm">Lọc</x-admin.button>
+            </x-admin.filter-toolbar>
+
+            @if (! isset($branchInventoryEditions) || $branchInventoryEditions->isEmpty())
+                <x-admin.empty-state
+                    title="Không có phiên bản sách in phù hợp"
+                    description="Không tìm thấy phiên bản sách in nào khớp với bộ lọc hiện tại tại chi nhánh."
+                />
+            @else
+                <x-admin.data-table>
+                    <x-slot:head>
+                        <tr>
+                            <th>SÁCH VÀ PHIÊN BẢN</th>
+                            <th>TỒN KHẢ DỤNG TẠI {{ $branch->code }}</th>
+                            <th>ĐANG NHẬP VỀ</th>
+                            <th>TỔNG TOÀN HỆ THỐNG</th>
+                        </tr>
+                    </x-slot:head>
+                    @foreach ($branchInventoryEditions as $ed)
+                        @php
+                            $bAvail = (int) ($ed->scoped_available_qty ?? 0);
+                            $bIncoming = (int) ($branchIncomingByEdition[$ed->id] ?? 0);
+                            $bVariant = $bAvail <= 0 ? 'danger' : ($bAvail <= (int) $invSummary['low_stock_threshold'] ? 'warning' : 'success');
+                            $bLabel = $bAvail <= 0 ? 'Hết hàng (0)' : ($bAvail <= (int) $invSummary['low_stock_threshold'] ? 'Sắp hết ('.number_format($bAvail, 0, ',', '.').')' : 'Còn hàng ('.number_format($bAvail, 0, ',', '.').')');
+                        @endphp
+                        <tr>
+                            <td>
+                                <div class="bs-ad-branch-cell min-w-0">
+                                    <span class="bs-ad-user-name break-words">{{ $ed->book?->title ?? 'Phiên bản #'.$ed->id }}</span>
+                                    <span class="bs-ad-muted-meta break-words">
+                                        {{ $ed->edition_label }} · SKU: {{ $ed->sku }}@if ($ed->isbn) · ISBN: {{ $ed->isbn }}@endif
+                                    </span>
+                                </div>
+                            </td>
+                            <td>
+                                <x-admin.status-badge :variant="$bVariant" :dot="$bAvail > 0">
+                                    {{ $bLabel }}
+                                </x-admin.status-badge>
+                            </td>
+                            <td>{{ number_format($bIncoming, 0, ',', '.') }} cuốn</td>
+                            <td>{{ number_format((int) ($ed->stock_quantity ?? 0), 0, ',', '.') }} cuốn</td>
+                        </tr>
+                    @endforeach
+                </x-admin.data-table>
+                <x-admin.pagination :paginator="$branchInventoryEditions" />
+            @endif
+        </x-admin.content-card>
+    </div>
+
+    {{-- ==================== TAB 3: BỔ SUNG HÀNG VÀ ĐIỀU CHUYỂN ==================== --}}
+    <div
+        data-branch-tab-panel="replenishment"
+        class="flex flex-col gap-5 {{ $activeTab === 'replenishment' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'replenishment' ? 'false' : 'true' }}"
+    >
+        <x-admin.content-card title="Bổ sung hàng và phiếu điều chuyển liên quan" heading-id="branch-replenishment-heading">
+            <x-slot:headerActions>
+                @if ($replenishUrl)
+                    <x-admin.button variant="primary" size="sm" :href="$replenishUrl">
+                        Bổ sung hàng
+                    </x-admin.button>
+                @endif
+            </x-slot:headerActions>
+
+            <div class="bs-ad-card-body">
+                <p class="text-sm text-[#6E6E73] mb-4">
+                    Hiện có <strong>{{ number_format((int) $invSummary['out_of_stock_editions'], 0, ',', '.') }}</strong> phiên bản hết hàng,
+                    <strong>{{ number_format((int) $invSummary['low_stock_editions'], 0, ',', '.') }}</strong> phiên bản sắp hết hàng,
+                    và <strong>{{ number_format((int) $invSummary['committed_incoming_units'], 0, ',', '.') }}</strong> cuốn đang cam kết nhập về chi nhánh.
+                </p>
+
+                @if ($branchTransfers->isEmpty())
+                    <x-admin.empty-state
+                        title="Chưa có phiếu điều chuyển nào"
+                        description="Chưa ghi nhận phiếu điều chuyển nội bộ liên quan tới chi nhánh này."
+                    />
+                @else
+                    <x-admin.data-table>
+                        <x-slot:head>
+                            <tr>
+                                <th>MÃ PHIẾU</th>
+                                <th>TUYẾN ĐIỀU CHUYỂN</th>
+                                <th>SỐ DÒNG SÁCH</th>
+                                <th>TRẠNG THÁI</th>
+                                <th class="bs-ad-th-action">THAO TÁC</th>
+                            </tr>
+                        </x-slot:head>
+                        @foreach ($branchTransfers as $tr)
+                            <tr>
+                                <td class="font-mono text-xs font-semibold text-[#1D1D1F]">{{ $tr->transfer_code }}</td>
+                                <td class="text-sm text-[#1D1D1F]">
+                                    {{ $tr->sourceBranch?->name ?? '—' }} → {{ $tr->destinationBranch?->name ?? '—' }}
+                                </td>
+                                <td>{{ number_format((int) ($tr->items_count ?? 0), 0, ',', '.') }} dòng</td>
+                                <td>
+                                    <x-admin.status-badge :variant="$tr->status->badgeVariant()">
+                                        {{ $tr->status->label() }}
+                                    </x-admin.status-badge>
+                                </td>
+                                <td class="bs-ad-td-action">
+                                    @if (\Illuminate\Support\Facades\Route::has('admin.transfers.show'))
+                                        <x-admin.button variant="secondary" size="sm" :href="route('admin.transfers.show', $tr)">
+                                            Chi tiết
+                                        </x-admin.button>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </x-admin.data-table>
+                @endif
+            </div>
+        </x-admin.content-card>
+    </div>
+
+    {{-- ==================== TAB 4: NHÂN SỰ ==================== --}}
+    <div
+        data-branch-tab-panel="staff"
+        class="flex flex-col gap-5 {{ $activeTab === 'staff' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'staff' ? 'false' : 'true' }}"
+    >
     <x-admin.content-card title="Nhân sự phân công tại chi nhánh" heading-id="branch-staff-assignments-heading">
         <x-slot:headerActions>
             <span class="bs-ad-muted-meta">Đang hiệu lực: {{ number_format($activeStaffAssignmentsCount, 0, ',', '.') }} nhân sự</span>
@@ -391,8 +729,14 @@
             </div>
         @endif
     </x-admin.content-card>
+    </div>
 
     {{-- ==================== 5. BRANCH STATUS MANAGEMENT (WITH CONFIRMATION) ==================== --}}
+    <div
+        data-branch-tab-panel="overview"
+        class="flex flex-col gap-5 {{ $activeTab === 'overview' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'overview' ? 'false' : 'true' }}"
+    >
     @if ($canUpdateBranch)
         <x-admin.confirmation-panel
             title="Kiểm soát trạng thái hoạt động chi nhánh"
@@ -493,7 +837,14 @@
             </form>
         </x-admin.confirmation-panel>
     @endif
+    </div>
 
+    {{-- ==================== TAB 5: LỊCH SỬ HOẠT ĐỘNG ==================== --}}
+    <div
+        data-branch-tab-panel="audit"
+        class="flex flex-col gap-5 {{ $activeTab === 'audit' ? '' : 'bs-hidden' }}"
+        aria-hidden="{{ $activeTab === 'audit' ? 'false' : 'true' }}"
+    >
     {{-- ==================== 6. RECENT BRANCH AUDIT ACTIVITY ==================== --}}
     <x-admin.detail-section
         title="Nhật ký hoạt động gần đây"
@@ -585,6 +936,7 @@
             </div>
         </div>
     </x-admin.detail-section>
+    </div>
 
     @include('admin.audit-logs.partials.drawer')
 </div>

@@ -18,11 +18,14 @@ use App\Models\Branch;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Services\Procurement\ProcurementService;
+use App\Services\Suppliers\SupplierService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 /**
  * Điều phối HTTP mỏng cho quản trị Đơn đặt mua hàng (PO) và Phiếu nhập kho FIFO.
@@ -34,6 +37,7 @@ class PurchaseOrderController extends Controller
 {
     public function __construct(
         private readonly ProcurementService $procurementService,
+        private readonly SupplierService $supplierService,
     ) {}
 
     /**
@@ -110,8 +114,8 @@ class PurchaseOrderController extends Controller
             ->get();
 
         $rawOldItems = $request->old('items');
-        $initialRows = is_array($rawOldItems) && $rawOldItems !== []
-            ? array_values(array_map(static fn (mixed $item): array => [
+        if (is_array($rawOldItems) && $rawOldItems !== []) {
+            $initialRows = array_values(array_map(static fn (mixed $item): array => [
                 'book_edition_id' => (string) (is_array($item) ? ($item['book_edition_id'] ?? '') : ''),
                 'ordered_quantity' => is_array($item) && isset($item['ordered_quantity']) && $item['ordered_quantity'] !== ''
                     ? (int) $item['ordered_quantity']
@@ -119,17 +123,232 @@ class PurchaseOrderController extends Controller
                 'unit_cost_vnd' => is_array($item) && isset($item['unit_cost_vnd']) && $item['unit_cost_vnd'] !== ''
                     ? (int) $item['unit_cost_vnd']
                     : 50000,
-            ], $rawOldItems))
-            : [
-                ['book_edition_id' => '', 'ordered_quantity' => 10, 'unit_cost_vnd' => 50000],
-            ];
+            ], $rawOldItems));
+        } else {
+            $validPrintedIds = array_flip($printedEditions->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+            $requestedEditionIds = [];
+
+            $singleEditionId = $request->query('edition_id');
+            if (is_numeric($singleEditionId) && (int) $singleEditionId > 0) {
+                $requestedEditionIds[] = (int) $singleEditionId;
+            }
+
+            $multipleEditionIds = $request->query('edition_ids');
+            if (is_array($multipleEditionIds)) {
+                foreach ($multipleEditionIds as $candidateId) {
+                    if (is_numeric($candidateId) && (int) $candidateId > 0) {
+                        $requestedEditionIds[] = (int) $candidateId;
+                    }
+                }
+            }
+
+            $preselectedIds = array_values(array_unique(array_filter(
+                $requestedEditionIds,
+                static fn (int $id): bool => isset($validPrintedIds[$id]),
+            )));
+
+            $initialRows = $preselectedIds !== []
+                ? array_map(static fn (int $editionId): array => [
+                    'book_edition_id' => (string) $editionId,
+                    'ordered_quantity' => 10,
+                    'unit_cost_vnd' => 50000,
+                ], $preselectedIds)
+                : [
+                    ['book_edition_id' => '', 'ordered_quantity' => 10, 'unit_cost_vnd' => 50000],
+                ];
+        }
+
+        $supplierOffersMap = [];
+        foreach ($suppliers as $supplier) {
+            $offerEntries = [];
+            foreach ($supplier->offers as $offer) {
+                if ((int) $offer->quoted_unit_cost_vnd <= 0) {
+                    continue;
+                }
+                $offerEntries[(string) $offer->book_edition_id] = [
+                    'unit_cost_vnd' => (int) $offer->quoted_unit_cost_vnd,
+                    'declared_available_qty' => (int) $offer->declared_available_qty,
+                    'lead_time_days' => $offer->lead_time_days !== null ? (int) $offer->lead_time_days : null,
+                ];
+            }
+            $supplierOffersMap[(string) $supplier->id] = $offerEntries;
+        }
 
         return view('admin.procurement.create', [
             'centralWarehouse' => $centralWarehouse,
             'suppliers' => $suppliers,
             'printedEditions' => $printedEditions,
             'initialRows' => $initialRows,
+            'supplierOffersMap' => $supplierOffersMap,
         ]);
+    }
+
+    /**
+     * API JSON so sánh xếp hạng báo giá của các Nhà cung cấp đang hoạt động cho một phiên bản sách in.
+     *
+     * Entry point: GET /quan-tri/nhap-hang/so-sanh-nha-cung-cap (`admin.procurement.supplier-comparison`)
+     * Next step: ProcurementService::compareSuppliersForEdition() -> JSON cho hộp thoại so sánh Top-3 tăng tiến.
+     */
+    public function supplierComparison(Request $request): JsonResponse
+    {
+        Gate::authorize('manage', Supplier::class);
+
+        $validated = $request->validate([
+            'book_edition_id' => ['required', 'integer', 'exists:book_editions,id'],
+            'requested_qty' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'selected_supplier_id' => ['nullable', 'integer', 'min:1'],
+            'offset' => ['nullable', 'integer', 'min:0'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:20'],
+        ], [
+            'book_edition_id.required' => 'Vui lòng chọn phiên bản sách cần so sánh nhà cung cấp.',
+            'book_edition_id.exists' => 'Phiên bản sách không tồn tại.',
+        ]);
+
+        try {
+            $comparison = $this->procurementService->compareSuppliersForEdition(
+                editionId: (int) $validated['book_edition_id'],
+                requestedQty: (int) ($validated['requested_qty'] ?? 1),
+                selectedSupplierId: isset($validated['selected_supplier_id'])
+                    ? (int) $validated['selected_supplier_id']
+                    : null,
+                offset: (int) ($validated['offset'] ?? 0),
+                limit: (int) ($validated['limit'] ?? 3),
+            );
+        } catch (DomainInvariantException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $exception->getMessage(),
+            ], $exception->statusCode);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'data' => $comparison,
+        ]);
+    }
+
+    /**
+     * API JSON tạo nhanh Nhà cung cấp ngay trong màn hình lập Đơn đặt mua hàng mà không làm mất dòng đã nhập.
+     *
+     * Entry point: POST /quan-tri/nhap-hang/nha-cung-cap-nhanh (`admin.procurement.quick-supplier`)
+     * Next step: SupplierService::createSupplier() (ghi AuditLog, KHÔNG tự tạo tài khoản cổng NCC) -> JSON 201.
+     */
+    public function storeQuickSupplier(Request $request): JsonResponse
+    {
+        Gate::authorize('manage', Supplier::class);
+
+        $validated = $request->validate([
+            'code' => ['nullable', 'string', 'max:32', Rule::unique('suppliers', 'code')],
+            'name' => ['required', 'string', 'max:180'],
+            'contact_name' => ['nullable', 'string', 'max:120'],
+            'contact_email' => ['nullable', 'email', 'max:255'],
+            'contact_phone' => ['nullable', 'string', 'max:30'],
+            'tax_code' => ['nullable', 'string', 'max:40'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'code.unique' => 'Mã nhà cung cấp này đã tồn tại trong hệ thống.',
+            'code.max' => 'Mã nhà cung cấp không được vượt quá 32 ký tự.',
+            'name.required' => 'Vui lòng nhập tên nhà cung cấp.',
+            'name.max' => 'Tên nhà cung cấp không được vượt quá 180 ký tự.',
+            'contact_email.email' => 'Địa chỉ email liên hệ không đúng định dạng.',
+            'contact_phone.max' => 'Số điện thoại liên hệ không được vượt quá 30 ký tự.',
+            'tax_code.max' => 'Mã số thuế không được vượt quá 40 ký tự.',
+            'address.max' => 'Địa chỉ không được vượt quá 500 ký tự.',
+        ]);
+
+        try {
+            $supplier = $this->supplierService->createSupplier(
+                actor: $request->user(),
+                data: array_merge($validated, [
+                    'status' => SupplierStatus::Active->value,
+                ]),
+            );
+        } catch (DomainInvariantException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $exception->getMessage(),
+            ], $exception->statusCode);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => sprintf('Đã tạo nhanh nhà cung cấp %s (%s).', $supplier->name, $supplier->code),
+            'supplier' => [
+                'id' => (int) $supplier->id,
+                'code' => $supplier->code,
+                'name' => $supplier->name,
+                'label' => sprintf('%s (%s)', $supplier->name, $supplier->code),
+            ],
+        ], 201);
+    }
+
+    /**
+     * Ghi nhận nhanh báo giá nhà cung cấp ngay trong hộp thoại so sánh giá trên màn hình lập PO.
+     * Tái sử dụng `SupplierService::upsertOffer()` với nguồn `staff_recorded` (ghi lịch sử báo giá & AuditLog).
+     *
+     * Entry point: POST /quan-tri/nhap-hang/ghi-nhan-bao-gia (`admin.procurement.quick-offer`)
+     */
+    public function storeQuickOffer(Request $request): JsonResponse
+    {
+        Gate::authorize('manage', Supplier::class);
+
+        $validated = $request->validate([
+            'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
+            'book_edition_id' => ['required', 'integer', 'exists:book_editions,id'],
+            'quoted_unit_cost_vnd' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'declared_available_qty' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'lead_time_days' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'supplier_id.required' => 'Vui lòng chọn nhà cung cấp.',
+            'supplier_id.exists' => 'Nhà cung cấp được chọn không tồn tại.',
+            'book_edition_id.required' => 'Vui lòng chọn phiên bản sách in.',
+            'book_edition_id.exists' => 'Phiên bản sách được chọn không tồn tại.',
+            'quoted_unit_cost_vnd.required' => 'Vui lòng nhập đơn giá nhập báo giá (VNĐ).',
+            'quoted_unit_cost_vnd.min' => 'Đơn giá nhập báo giá phải lớn hơn hoặc bằng 0.',
+            'declared_available_qty.required' => 'Vui lòng nhập số lượng khai báo tại nhà cung cấp.',
+            'declared_available_qty.min' => 'Số lượng khai báo tại nhà cung cấp không được âm.',
+        ]);
+
+        $supplier = Supplier::query()->findOrFail((int) $validated['supplier_id']);
+
+        try {
+            $offer = $this->supplierService->upsertOffer(
+                supplier: $supplier,
+                actor: $request->user(),
+                data: [
+                    'book_edition_id' => (int) $validated['book_edition_id'],
+                    'quoted_unit_cost_vnd' => (int) $validated['quoted_unit_cost_vnd'],
+                    'declared_available_qty' => (int) $validated['declared_available_qty'],
+                    'lead_time_days' => isset($validated['lead_time_days']) && $validated['lead_time_days'] !== ''
+                        ? (int) $validated['lead_time_days']
+                        : null,
+                    'notes' => $validated['notes'] ?? null,
+                    'is_active' => true,
+                    'source_type' => 'staff_recorded',
+                ],
+            );
+        } catch (DomainInvariantException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $exception->getMessage(),
+            ], $exception->statusCode);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => sprintf('Đã ghi nhận báo giá từ %s (%s đ).', $supplier->name, number_format((int) $offer->quoted_unit_cost_vnd, 0, ',', '.')),
+            'offer' => [
+                'id' => (int) $offer->id,
+                'supplier_id' => (int) $offer->supplier_id,
+                'book_edition_id' => (int) $offer->book_edition_id,
+                'unit_cost_vnd' => (int) $offer->quoted_unit_cost_vnd,
+                'declared_available_qty' => (int) $offer->declared_available_qty,
+                'lead_time_days' => $offer->lead_time_days !== null ? (int) $offer->lead_time_days : null,
+                'source_type' => 'staff_recorded',
+            ],
+        ], 201);
     }
 
     /**

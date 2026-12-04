@@ -8,6 +8,7 @@ use App\Actions\Auth\AuthenticateUserAction;
 use App\Enums\StaffAccessStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Services\Authorization\AuthorizationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 
@@ -29,10 +30,13 @@ class LoginController extends Controller
      * Flow: POST /dang-nhap -> LoginRequest (rate limit + validation)
      *       -> AuthenticateUserAction (verify credentials + active status + login_events)
      *       -> Nếu nhân sự cần đổi mật khẩu tạm bắt buộc -> Redirect `staff.onboarding.password.edit`
-     *       -> Ngược lại -> Redirect intended('/')
+     *       -> Ngược lại -> Redirect intended(AuthorizationService::resolveDefaultWorkspaceRoute($user))
      */
-    public function store(LoginRequest $request, AuthenticateUserAction $action): RedirectResponse
-    {
+    public function store(
+        LoginRequest $request,
+        AuthenticateUserAction $action,
+        AuthorizationService $authorization,
+    ): RedirectResponse {
         $user = $action->execute($request);
 
         if (
@@ -45,6 +49,6 @@ class LoginController extends Controller
             );
         }
 
-        return redirect()->intended('/');
+        return redirect()->intended($authorization->resolveDefaultWorkspaceRoute($user));
     }
 }

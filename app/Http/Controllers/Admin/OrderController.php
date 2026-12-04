@@ -12,6 +12,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\OrderActionRequest;
 use App\Models\Branch;
 use App\Models\Order;
+use App\Models\StockTransfer;
 use App\Services\Authorization\AuthorizationService;
 use App\Services\Orders\OrderService;
 use App\Services\Payments\OrderPaymentService;
@@ -112,10 +113,32 @@ class OrderController extends Controller
             ->orderBy('name')
             ->get(['id', 'name', 'type']);
 
+        $auditLogs = $this->orderService->getOrderAuditLogs($order);
+
+        $linkedTransfers = collect();
+        if (Schema::hasTable('stock_transfers')) {
+            $linkedTransfers = StockTransfer::query()
+                ->with(['sourceBranch:id,code,name,type', 'destinationBranch:id,code,name,type'])
+                ->where('linked_order_id', $order->id)
+                ->orderBy('id')
+                ->get();
+        }
+
+        $allocationReason = null;
+        foreach ($auditLogs as $log) {
+            $newValues = is_array($log->new_values) ? $log->new_values : [];
+            if (! empty($newValues['allocation_reason']) && is_string($newValues['allocation_reason'])) {
+                $allocationReason = $newValues['allocation_reason'];
+                break;
+            }
+        }
+
         return view('admin.orders.show', [
             'order' => $order,
-            'auditLogs' => $this->orderService->getOrderAuditLogs($order),
+            'auditLogs' => $auditLogs,
             'activeBranches' => $activeBranches,
+            'linkedTransfers' => $linkedTransfers,
+            'allocationReason' => $allocationReason,
         ]);
     }
 
